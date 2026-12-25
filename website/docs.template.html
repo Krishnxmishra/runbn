@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>runbn documentation</title>
+    <meta name="description" content="How to install runbn, choose a model, make pictures and connect your coding apps." />
+    <meta name="theme-color" content="#000000" />
+    <link rel="icon" href="icon.svg" type="image/svg+xml" />
+    <link rel="preload" href="figtree.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+{{HEADER}}
+    <main class="docs wrap">
+      <nav class="contents" aria-label="On this page">
+        <a href="#start">Get started</a>
+        <a href="#models">Choose a model</a>
+        <a href="#chat">Chat</a>
+        <a href="#pictures">Make pictures</a>
+        <a href="#connect">Connect coding apps</a>
+        <a href="#data">Your data</a>
+        <a href="#help">Fix a problem</a>
+      </nav>
+      <article>
+        <h1>Documentation</h1>
+        <p class="lead">Everything you need to run AI models on your own PC.</p>
+<section id="start">
+<h2>Get started</h2>
+<ol>
+  <li><a href="{{DOWNLOAD}}">Download the installer</a> and open it.</li>
+  <li>If Windows shows a blue “protected your PC” box, choose <strong>More info</strong>, then <strong>Run anyway</strong>. runbn is a free project without a paid signing certificate, so Windows doesn't recognise it.</li>
+  <li>runbn checks your PC and suggests a model. Click <strong>Install</strong>.</li>
+  <li>When the download finishes, type your first message.</li>
+</ol>
+<p>You only need the internet to browse and download models. Chatting works offline.</p>
+<h3>What you need</h3>
+<ul>
+  <li>Windows 10 or 11, 64-bit, on an Intel or AMD processor</li>
+  <li>8 GB of memory for small models, 16 GB or more for better ones and for pictures</li>
+  <li>Free disk space for the models. Most suggestions are between 1 and 7 GB each</li>
+</ul>
+<p>A graphics card isn't required, but it makes replies faster.</p>
+</section>
+
+<section id="models">
+<h2>Choose a model</h2>
+<p>Open <strong>Discover models</strong> to see what's available. Each model has a label for your PC:</p>
+<table>
+  <tbody>
+    <tr><th scope="row">Runs great</th><td>Quick replies with memory to spare</td></tr>
+    <tr><th scope="row">Runs well</th><td>Comfortable, but not the fastest</td></tr>
+    <tr><th scope="row">May run slowly</th><td>It fits, but expect to wait</td></tr>
+    <tr><th scope="row">Not compatible</th><td>Needs more memory than your PC can spare, or would be too slow to use</td></tr>
+  </tbody>
+</table>
+<p>These are estimates based on your hardware. As a rule, bigger models give better answers and smaller ones reply faster. You can also ask any installed model, “Which model is good for coding?”</p>
+<p>Switch models from the menu under the message box. To delete one and free up space, open <strong>My models</strong>. Your chats stay.</p>
+</section>
+
+<section id="chat">
+<h2>Chat</h2>
+<ul>
+  <li><strong>Think first</strong> makes some models reason before they answer. It's slower, but better for tricky questions.</li>
+  <li><strong>Drawings, pages and small games:</strong> ask for one, and it opens in a panel beside the chat. It can't reach the internet or your files. Use the download button to keep it.</li>
+  <li><strong>Maths</strong> is shown as proper formulas.</li>
+  <li><strong>Very long chats:</strong> the model forgets the oldest messages once its memory is full. You can still scroll back to them.</li>
+</ul>
+<p>Models can be wrong, and they don't know today's news. Check anything important.</p>
+</section>
+
+<section id="pictures">
+<h2>Make pictures</h2>
+<ol>
+  <li>In <strong>Discover models</strong>, choose <strong>Making pictures</strong> and install a model.</li>
+  <li>In any chat, ask for a picture, such as “Make a photo of a cabin by a lake at dusk”.</li>
+</ol>
+<p>runbn switches to the image model by itself. Afterwards you can say “make it darker” or “another one”, which makes a new picture. Click <strong>Save</strong> to put it in your Downloads folder.</p>
+<table>
+  <tbody>
+    <tr><th scope="row">Z-Image Turbo</th><td>6.7 GB. Realistic photos, and good at words in pictures</td></tr>
+    <tr><th scope="row">FLUX.2 Klein 4B</th><td>5.3 GB. A smaller download, and quicker</td></tr>
+  </tbody>
+</table>
+<p>On integrated graphics, expect up to a minute or two per picture. runbn can't edit your own photos.</p>
+</section>
+
+<section id="connect">
+<h2>Connect coding apps</h2>
+<p>Claude Code, Cursor, VS Code and other apps that support MCP can hand simple work to your local models. There's nothing to host.</p>
+<ol>
+  <li>Open <strong>Connect apps</strong> in runbn and click <strong>Turn on</strong>.</li>
+  <li>Copy the setup message and paste it into your coding app's chat. The app then adds runbn itself.</li>
+  <li>Restart the coding app if it asks you to.</li>
+</ol>
+<h3>Things to ask for</h3>
+<pre>Use runbn to label every row in C:\work\reviews.csv as bug, praise or question. Try 20 rows first.</pre>
+<pre>Start a runbn chat about C:\work\notes.txt and ask for the three main points.</pre>
+<h3>Setting it up by hand</h3>
+<p>Most apps accept these settings. Replace <code>YOU</code> with your Windows user name, or copy the exact text from <strong>Connect apps</strong>.</p>
+<pre>{
+  "mcpServers": {
+    "runbn": {
+      "command": "C:\\Users\\YOU\\AppData\\Local\\runbn\\runbn.exe",
+      "args": ["mcp"]
+    }
+  }
+}</pre>
+<h3>What a connected app can use</h3>
+<table>
+  <tbody>
+    <tr><th scope="row"><code>list_local_models</code></th><td>See which models are installed</td></tr>
+    <tr><th scope="row"><code>ask_local_model</code></th><td>Ask one question</td></tr>
+    <tr><th scope="row"><code>chat_with_local_model</code></th><td>Hold a chat that appears in your sidebar, with text files if needed</td></tr>
+    <tr><th scope="row"><code>process_file</code></th><td>Work through every row of a CSV, TSV, JSONL or TXT file</td></tr>
+    <tr><th scope="row"><code>job_status</code>, <code>stop_job</code></th><td>Check on that work, or stop it</td></tr>
+  </tbody>
+</table>
+<ul>
+  <li>Keep runbn open while a job runs. If you close it, finished rows are kept, but the job doesn't resume.</li>
+  <li>Results go to a new file next to the original, which isn't changed.</li>
+  <li>Files must be UTF-8. In Excel, save as “CSV UTF-8”.</li>
+  <li>A connected app can have runbn read any text file on your PC, and it gets the answers. Its AI provider may see them, so only connect apps you trust.</li>
+</ul>
+</section>
+
+<section id="data">
+<h2>Your data</h2>
+<p>Everything is kept on your PC in this folder. Paste it into the File Explorer address bar to open it:</p>
+<pre>%LOCALAPPDATA%\app.runbn.desktop</pre>
+<p>Chats, pictures and models are inside. Deleting a chat also deletes its pictures. There are no accounts and no tracking.</p>
+<p>runbn contacts Hugging Face to load the model list and download models. Hugging Face can see your IP address and what you download, but not your chats.</p>
+<p>To remove runbn, open Windows <strong>Settings</strong>, then <strong>Apps</strong>. If any models are left afterwards, delete the folder above.</p>
+</section>
+
+<section id="help">
+<h2>Fix a problem</h2>
+<h3>A model won't open</h3>
+<p>It probably ran out of memory. Close other apps, especially browsers with many tabs, or try a smaller model.</p>
+<h3>Replies are slow</h3>
+<p>Pick a smaller model marked “Runs great”, and turn off <strong>Think first</strong>. The first reply after opening a model always takes longer.</p>
+<h3>A download stopped</h3>
+<p>Click the resume button and it carries on where it left off. This also works after a restart.</p>
+<h3>The model list won't load</h3>
+<p>Check your internet connection, then click <strong>Refresh</strong>. Some school and work networks block Hugging Face. Installed models still work.</p>
+<h3>My coding app can't find runbn</h3>
+<p>Make sure runbn is open and <strong>Connect apps</strong> is on, then restart the coding app. If you moved or reinstalled runbn somewhere else, copy the setup message again.</p>
+<h3>How do I update?</h3>
+<p>Download the latest installer and run it. runbn doesn't update itself yet. Your chats and models stay.</p>
+<h3>Something else</h3>
+<p><a href="{{REPO}}/issues">Report it on GitHub</a> and say what you clicked and what you saw. Issues are public, so leave out anything private.</p>
+</section>
+      </article>
+    </main>
+
+{{FOOTER}}  </body>
+</html>

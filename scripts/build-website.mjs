@@ -36,6 +36,9 @@ const values = {
 mkdirSync(out, { recursive: true });
 for (const item of readdirSync(out)) rmSync(join(out, item), { recursive: true, force: true });
 for (const item of ["style.css", "figtree.woff2", "icon.svg", "bunny-run.svg", "screenshots"]) cpSync(join(site, item), join(out, item), { recursive: true });
-const page = readFileSync(join(site, "index.template.html"), "utf8").replace(/\{\{(\w+)\}\}/g, (_, key) => values[key]);
-writeFileSync(join(out, "index.html"), page);
+const read = (file) => readFileSync(join(site, file), "utf8");
+const fill = (text) => text.replace(/\{\{(\w+)\}\}/g, (_, key) => values[key]);
+values.HEADER = fill(read("partials/header.html"));
+values.FOOTER = fill(read("partials/footer.html"));
+for (const page of ["index", "docs"]) writeFileSync(join(out, `${page}.html`), fill(read(`${page}.template.html`)));
 console.log(`Built website/dist for ${owner}/${name}`);

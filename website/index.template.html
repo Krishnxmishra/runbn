@@ -14,30 +14,7 @@
     <link rel="stylesheet" href="style.css" />
   </head>
   <body>
-    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
-      <defs>
-        <symbol id="bunny" viewBox="8 4 476 256"><path fill="#fff" fill-rule="evenodd" d="{{BUNNY}}" /></symbol>
-        <symbol id="wordmark" viewBox="4 6 614 168">
-          <path fill="#fff" fill-rule="evenodd" d="{{WORD_RUN}}" />
-          <path fill="#fff" fill-rule="evenodd" transform="translate(347 0)" d="{{WORD_BN}}" />
-        </symbol>
-      </defs>
-    </svg>
-
-    <header class="bar">
-      <div class="wrap">
-      <a class="logo" href="#top" aria-label="runbn home">
-        <svg class="logo-bunny" aria-hidden="true"><use href="#bunny" /></svg>
-        <svg class="logo-word" aria-hidden="true"><use href="#wordmark" /></svg>
-      </a>
-      <nav aria-label="Main">
-        <a href="#steps-title">How it works</a>
-        <a href="#privacy">Privacy</a>
-        <a href="{{REPO}}">GitHub</a>
-      </nav>
-      </div>
-    </header>
-
+{{HEADER}}
     <main id="top">
       <section class="hero wrap">
         <h1>Run powerful AI models locally. It's ridiculously easy.</h1>
@@ -122,11 +99,7 @@
       </section>
     </main>
 
-    <footer class="wrap">
-      <p>runbn is open source under the MIT License.</p>
-      <a href="{{REPO}}">View the code on GitHub</a>
-    </footer>
-    <script>
+{{FOOTER}}    <script>
       // Moves through the examples until someone picks one.
       const slides = [...document.querySelectorAll(".slides img")];
       const tabs = [...document.querySelectorAll(".tabs button")];

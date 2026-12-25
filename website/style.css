@@ -358,7 +358,87 @@ footer {
   color: var(--muted);
 }
 
+/* Documentation */
+.docs {
+  display: grid;
+  grid-template-columns: 13rem minmax(0, 44rem);
+  gap: clamp(2rem, 6vw, 5rem);
+  padding-top: 8rem;
+  padding-bottom: var(--gap);
+}
+.docs h1 {
+  font-size: clamp(2.2rem, 5vw, 3.2rem);
+}
+.docs .contents {
+  position: sticky;
+  top: 8rem;
+  align-self: start;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+.docs .contents a {
+  color: var(--muted);
+}
+.docs .contents a:hover {
+  color: var(--text);
+}
+.docs section {
+  margin-top: 4rem;
+}
+.docs h2 {
+  font-size: 1.8rem;
+}
+.docs h3 {
+  margin-top: 2rem;
+  font-size: 1.2rem;
+}
+.docs section :is(p, ul, ol, pre, table) {
+  margin-top: 1rem;
+  color: #c8c8ce;
+}
+.docs section strong {
+  color: var(--text);
+  font-weight: 600;
+}
+.docs :is(ul, ol) {
+  padding-left: 1.4rem;
+}
+.docs li + li {
+  margin-top: 0.5rem;
+}
+.docs :is(pre, code) {
+  font-family: Consolas, "Cascadia Mono", monospace;
+  font-size: 0.92em;
+}
+.docs pre {
+  padding: 1rem 1.25rem;
+  border: 1px solid var(--line);
+  border-radius: 0.9rem;
+  background: var(--navy);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.docs th {
+  width: 38%;
+  color: var(--text);
+}
+.docs td {
+  color: #c8c8ce;
+}
+
 @media (max-width: 52rem) {
+  .bar .wide {
+    display: none;
+  }
+  .docs {
+    grid-template-columns: 1fr;
+    padding-top: 6.5rem;
+  }
+  .docs .contents {
+    position: static;
+    flex-flow: row wrap;
+    gap: 0.4rem 1.2rem;
+  }
   nav {
     gap: 1.1rem;
     font-size: 0.95rem;
