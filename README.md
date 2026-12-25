@@ -10,6 +10,8 @@
 
 Works on 64-bit Windows 10 and 11. See the [documentation](https://krishnxmishra.github.io/runbn/docs.html) for help.
 
+**Files.** Add PDF, Word, Excel, PowerPoint and text files to a chat and ask about them. Ask for a letter, report or spreadsheet, and save it as Word, PDF or Excel. All of it happens on your PC.
+
 **Pictures too.** Install an image model such as Z-Image Turbo or FLUX.2 Klein, then ask for a picture in any chat. runbn switches to the image model by itself. This needs about 16 GB of memory, and a picture takes a minute or two on integrated graphics.
 
 > **Windows may show “Windows protected your PC”.** runbn is new and open source, so Windows doesn't recognize it yet. Choose *More info*, then *Run anyway*. Each release includes a SHA-256 checksum.
@@ -49,6 +51,6 @@ The installer appears in `src-tauri/target/release/bundle/nsis/`. See [docs/RELE
 
 ## Credits
 
-runbn is a friendly face on [llama.cpp](https://github.com/ggml-org/llama.cpp) and [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) (both MIT), built with [Tauri](https://tauri.app). Models come from [Hugging Face](https://huggingface.co) and have their own licenses, linked from each model's details.
+runbn is a friendly face on [llama.cpp](https://github.com/ggml-org/llama.cpp) and [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) (both MIT), built with [Tauri](https://tauri.app). [pdf.js](https://github.com/mozilla/pdf.js) (Apache 2.0) reads PDFs. Models come from [Hugging Face](https://huggingface.co) and have their own licenses, linked from each model's details.
 
 Made by Krishna Mishra, founder of Newel. [MIT License](LICENSE)

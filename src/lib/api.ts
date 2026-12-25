@@ -78,11 +78,27 @@ export interface Picture {
   model: string;
 }
 
+export interface Attachment {
+  name: string;
+  text: string;
+  /** The end is missing because the file is enormous. */
+  cut?: boolean;
+}
+
+/** A spreadsheet cell on its way to Excel. */
+export type Cell =
+  | { type: "text"; value: string }
+  | { type: "number"; value: number; format?: string }
+  | { type: "formula"; formula: string; value: number; format?: string };
+
 export interface Message {
   role: "user" | "assistant";
   content: string;
   thinking?: string;
   picture?: Picture;
+  files?: Attachment[];
+  /** The files were too long, so this answer is based on parts of them. */
+  partial?: boolean;
 }
 
 export interface Conversation {
@@ -119,6 +135,7 @@ export type ReplyEvent =
   | { type: "loading" }
   | { type: "ready" }
   | { type: "searching" }
+  | { type: "partial" }
   | { type: "painting"; model: string; step: number; total: number }
   | { type: "picture"; picture: Picture }
   | { type: "thinking"; text: string }
@@ -129,6 +146,12 @@ export type ReplyEvent =
 export const makesPictures = (model: { categories: Category[] }) => model.categories.includes("images");
 
 export const pictureUrl = (file: string) => convertFileSrc(file, "picture");
+
+/** Sends a file as it is. Headers only carry plain letters, so the name is escaped. */
+function sendFile<T>(command: string, name: string, bytes: Uint8Array) {
+  const plain = JSON.stringify(name).replace(/[^ -~]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+  return invoke<T>(command, bytes, { headers: { name: plain } });
+}
 
 export const api = {
   hardware: () => invoke<Hardware>("detect_hardware"),
@@ -148,6 +171,10 @@ export const api = {
   preview: (html: string) => invoke<string>("preview_artifact", { html }),
   saveArtifact: (name: string, content: string) => invoke<string>("save_artifact", { name, content }),
   savePicture: (file: string, name: string) => invoke<string>("save_picture", { file, name }),
+  readDocument: (name: string, bytes: Uint8Array) => sendFile<Attachment>("read_document", name, bytes),
+  saveDocument: (name: string, bytes: Uint8Array) => sendFile<string>("save_document", name, bytes),
+  saveWorkbook: (name: string, rows: Cell[][]) => invoke<string>("save_workbook", { name, rows }),
+  savePdf: (name: string, html: string, letter: boolean) => invoke<string>("save_pdf", { name, html, letter }),
   stop: () => invoke<void>("stop_reply"),
   send(modelId: string, messages: Message[], think: boolean, onEvent: (event: ReplyEvent) => void) {
     const events = new Channel<ReplyEvent>();

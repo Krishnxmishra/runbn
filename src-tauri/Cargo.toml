@@ -1,6 +1,6 @@
 [package]
 name = "runbn"
-version = "0.1.1"
+version = "0.2.0"
 description = "Run your AI locally."
 license = "MIT"
 edition = "2021"
@@ -23,8 +23,14 @@ sysinfo = { version = "0.36", default-features = false, features = ["system", "d
 regex = "1"
 csv = "1"
 dirs = "7"
+rust_xlsxwriter = "0.107.0"
+calamine = "0.41.0"
+encoding_rs = "0.8.44"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+roxmltree = "0.21.3"
 
 [target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
 windows = { version = "0.61", features = [
   "Win32_Foundation",
   "Win32_Graphics_Dxgi",
@@ -35,6 +41,7 @@ windows = { version = "0.61", features = [
   "Win32_System_JobObjects",
   "Win32_System_Threading",
 ] }
+windows-core = "0.62"
 
 [profile.dev]
 debug = "line-tables-only"

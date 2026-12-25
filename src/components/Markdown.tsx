@@ -1,13 +1,13 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
 import "katex/dist/katex.min.css";
-import { AppWindow, Check, Copy, Image } from "lucide-react";
+import { AppWindow, Check, Copy, FileText, Image, Sheet } from "lucide-react";
 import { createContext, memo, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
-import { asArtifact, type Artifact } from "../lib/artifacts";
+import { asArtifact, widenDocuments, type Artifact } from "../lib/artifacts";
 import { normaliseMath } from "../lib/math";
 import { useApp } from "../state";
 import { RunningBunny } from "./Logo";
@@ -45,7 +45,14 @@ function CodeBlock({ children, language }: { children: ReactNode; language: stri
   );
 }
 
-/** Stands in for the code of a picture or page: progress while it's written, then a way to open it. */
+const KINDS = {
+  picture: { icon: Image, making: "Drawing your picture…" },
+  page: { icon: AppWindow, making: "Building your page…" },
+  document: { icon: FileText, making: "Writing your document…" },
+  table: { icon: Sheet, making: "Filling in your spreadsheet…" },
+};
+
+/** Stands in for the code of a picture, page or document: progress while it's written, then a way to open it. */
 function ArtifactCard({ artifact, writing }: { artifact: Artifact; writing: boolean }) {
   const { artifact: open, setArtifact } = useApp();
   const wasWriting = useRef(false);
@@ -63,14 +70,14 @@ function ArtifactCard({ artifact, writing }: { artifact: Artifact; writing: bool
         <div className="flex items-center gap-4">
           <RunningBunny className="h-12" />
           <div>
-            <p className="font-semibold">{artifact.kind === "picture" ? "Drawing your picture…" : "Building your page…"}</p>
+            <p className="font-semibold">{KINDS[artifact.kind].making}</p>
             <p className="text-sm text-muted tabular-nums">{artifact.code.split("\n").length} lines so far</p>
           </div>
         </div>
       </div>
     );
   }
-  const Icon = artifact.kind === "picture" ? Image : AppWindow;
+  const Icon = KINDS[artifact.kind].icon;
   const current = open?.code === artifact.code;
   return (
     <button
@@ -117,7 +124,7 @@ const components: Components = {
 };
 
 export const Markdown = memo(function Markdown({ text, live = false }: { text: string; live?: boolean }) {
-  const source = useMemo(() => ({ text: normaliseMath(text), live }), [text, live]);
+  const source = useMemo(() => ({ text: widenDocuments(normaliseMath(text)), live }), [text, live]);
   return (
     <Source.Provider value={source}>
       <div className="prose selectable">

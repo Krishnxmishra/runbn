@@ -195,7 +195,8 @@ function useAppState() {
             // Finishing the picture takes about as long as one more step.
             const painting = { model: event.model, share: event.step / (event.total + 1) };
             setReply((now) => (now?.chatId === id ? { chatId: id, phase: "painting", painting } : now));
-          } else if (event.type === "picture") answer = { ...answer, picture: event.picture };
+          } else if (event.type === "partial") answer = { ...answer, partial: true };
+          else if (event.type === "picture") answer = { ...answer, picture: event.picture };
           else if (event.type === "thinking" || event.type === "text") {
             mine(event.type === "text" ? "writing" : "thinking");
             answer =

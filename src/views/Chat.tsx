@@ -1,18 +1,20 @@
-import { ArrowUp, Check, ChevronDown, Image, Lightbulb, Square } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, FileText, Image, Lightbulb, Paperclip, Square, X } from "lucide-react";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Bunny, RunningBunny } from "../components/Logo";
 import { CopyButton, Markdown } from "../components/Markdown";
 import { PictureView } from "../components/PictureView";
 import { Progress } from "../components/Progress";
 import { Button } from "../components/ui";
-import { api, makesPictures, type Message } from "../lib/api";
+import { api, makesPictures, type Attachment, type Message } from "../lib/api";
+import { asDocument } from "../lib/artifacts";
+import { READABLE, readFile } from "../lib/reading";
 import { useApp, type Reply } from "../state";
 import { Mentioned } from "../components/Mentioned";
 
 const STARTERS = [
   "Explain how a rainbow forms, like I'm ten",
   "Write a friendly email asking to move a meeting to Friday",
-  "Plan three easy dinners using rice and eggs",
+  "Make a monthly budget spreadsheet",
 ];
 
 const PICTURE_STARTERS = [
@@ -104,9 +106,50 @@ const PHASES: Partial<Record<Reply["phase"], string>> = {
   searching: "Looking through runbn's models…",
 };
 
+function FileChip({ file, onRemove }: { file: { name: string; cut?: boolean }; onRemove?: () => void }) {
+  return (
+    <span className="inline-flex max-w-full items-center gap-2 rounded-xl border border-line-bright bg-navy py-1.5 pr-2.5 pl-3 text-sm" title={file.name}>
+      <FileText size={15} className="shrink-0 text-cyan" aria-hidden />
+      <span className="max-w-60 truncate">{file.name}</span>
+      {file.cut && <span className="text-xs text-muted">beginning only</span>}
+      {onRemove && (
+        <button type="button" aria-label={`Remove ${file.name}`} onClick={onRemove} className="text-muted hover:text-text">
+          <X size={14} />
+        </button>
+      )}
+    </span>
+  );
+}
+
+/** Any longer answer can be saved as Word or PDF, even if the model didn't make a document. */
+function AsDocument({ text }: { text: string }) {
+  const { setArtifact } = useApp();
+  if (text.length < 200 || text.includes("```")) return null;
+  return (
+    <button
+      type="button"
+      onClick={() => setArtifact(asDocument(text))}
+      className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-xs text-muted transition-colors hover:text-text"
+    >
+      <FileText size={14} /> Open as document
+    </button>
+  );
+}
+
 function Bubble({ message, phase }: { message: Message; phase?: Reply["phase"] }) {
   if (message.role === "user") {
-    return <div className="selectable ml-auto w-fit max-w-[85%] rounded-3xl rounded-br-lg bg-raised px-5 py-3 leading-relaxed whitespace-pre-wrap">{message.content}</div>;
+    return (
+      <div className="flex flex-col items-end gap-2">
+        {message.files && (
+          <div className="flex max-w-[85%] flex-wrap justify-end gap-2">
+            {message.files.map((file, i) => (
+              <FileChip key={i} file={file} />
+            ))}
+          </div>
+        )}
+        <div className="selectable w-fit max-w-[85%] rounded-3xl rounded-br-lg bg-raised px-5 py-3 leading-relaxed whitespace-pre-wrap">{message.content}</div>
+      </div>
+    );
   }
   return (
     <div className={message.picture && message.content ? "space-y-4" : undefined}>
@@ -114,17 +157,26 @@ function Bubble({ message, phase }: { message: Message; phase?: Reply["phase"] }
       {message.content && <Markdown text={message.content} live={!!phase} />}
       {message.picture && <PictureView picture={message.picture} />}
       {phase === "writing" && <span className="caret mt-1 inline-block h-4 w-1.5 rounded-full bg-cyan" aria-hidden />}
+      {!phase && message.partial && (
+        <p className="mt-3 text-sm text-muted">Your files are too long to read at once, so this is based on the parts that match your question.</p>
+      )}
       {!phase && message.content && (
-        <div className="mt-2 -ml-1.5">
+        <div className="mt-2 -ml-1.5 flex items-center gap-1">
           <CopyButton text={() => message.content} />
+          <AsDocument text={message.content} />
         </div>
       )}
     </div>
   );
 }
 
-function Composer({ onSend, busy }: { onSend: (text: string, think: boolean) => void; busy: boolean }) {
-  const { model } = useApp();
+function Composer({ onSend, busy }: { onSend: (text: string, think: boolean, files: Attachment[]) => void; busy: boolean }) {
+  const { model, setNotice } = useApp();
+  const [files, setFiles] = useState<Attachment[]>([]);
+  const [reading, setReading] = useState(0);
+  const [dragging, setDragging] = useState(false);
+  const picker = useRef<HTMLInputElement>(null);
+  const takesFiles = !!model && !makesPictures(model);
   const [text, setText] = useState("");
   const [think, setThink] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -136,10 +188,54 @@ function Composer({ onSend, busy }: { onSend: (text: string, think: boolean) => 
     el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
   }, [text]);
 
+  const add = async (chosen: File[]) => {
+    if (!chosen.length) return;
+    if (!takesFiles) return setNotice("Image models can't read files. Pick a chat model first.");
+    setReading((n) => n + 1);
+    for (const file of chosen) {
+      try {
+        const read = await readFile(file);
+        setFiles((now) => [...now.filter((f) => f.name !== read.name), read]);
+      } catch (error) {
+        setNotice(error instanceof Error ? error.message : String(error));
+      }
+    }
+    setReading((n) => n - 1);
+    input.current?.focus();
+  };
+
+  // Files can be dropped anywhere in the window. Without this, it would open them instead.
+  const drop = useRef(add);
+  drop.current = add;
+  useEffect(() => {
+    const over = (e: DragEvent) => {
+      if (!e.dataTransfer?.types.includes("Files")) return;
+      e.preventDefault();
+      setDragging(true);
+    };
+    const leave = (e: DragEvent) => !e.relatedTarget && setDragging(false);
+    const dropped = (e: DragEvent) => {
+      setDragging(false);
+      if (!e.dataTransfer?.files.length) return;
+      e.preventDefault();
+      void drop.current([...e.dataTransfer.files]);
+    };
+    window.addEventListener("dragover", over);
+    window.addEventListener("dragleave", leave);
+    window.addEventListener("drop", dropped);
+    return () => {
+      window.removeEventListener("dragover", over);
+      window.removeEventListener("dragleave", leave);
+      window.removeEventListener("drop", dropped);
+    };
+  }, []);
+
+  const ready = !reading && (!!text.trim() || files.length > 0);
   const submit = () => {
-    if (!text.trim() || busy) return;
-    onSend(text.trim(), think);
+    if (!ready || busy) return;
+    onSend(text.trim() || (files.length > 1 ? "What's in these files?" : "What's in this file?"), think, files);
     setText("");
+    setFiles([]);
   };
 
   return (
@@ -148,25 +244,67 @@ function Composer({ onSend, busy }: { onSend: (text: string, think: boolean) => 
         e.preventDefault();
         submit();
       }}
-      className="rounded-3xl border border-line-bright bg-navy p-2 focus-within:border-sky"
+      className={`rounded-3xl border bg-navy p-2 focus-within:border-sky ${dragging ? "border-cyan" : "border-line-bright"}`}
     >
+      {(files.length > 0 || reading > 0) && (
+        <div className="flex flex-wrap items-center gap-2 px-2 pt-2 pb-1">
+          {files.map((file) => (
+            <FileChip key={file.name} file={file} onRemove={() => setFiles((now) => now.filter((f) => f !== file))} />
+          ))}
+          {reading > 0 && (
+            <span role="status" className="px-1 text-sm text-muted">
+              Reading your file…
+            </span>
+          )}
+        </div>
+      )}
       <textarea
         ref={input}
         autoFocus
         rows={1}
         value={text}
         onChange={(e) => setText(e.target.value)}
+        onPaste={(e) => {
+          // Copied text from Office comes with a picture of itself, so text wins.
+          if (!e.clipboardData.files.length || e.clipboardData.types.includes("text/plain")) return;
+          e.preventDefault();
+          void add([...e.clipboardData.files]);
+        }}
         onKeyDown={(e) => {
           if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault();
             submit();
           }
         }}
-        placeholder={model && makesPictures(model) ? "Describe the picture you want" : `Message ${model?.name ?? ""}`}
+        placeholder={dragging ? "Drop your files here" : model && makesPictures(model) ? "Describe the picture you want" : `Message ${model?.name ?? ""}`}
         aria-label="Message"
         className="selectable block w-full resize-none bg-transparent px-3.5 pt-2.5 pb-2 leading-relaxed outline-none placeholder:text-muted"
       />
       <div className="flex items-center gap-1">
+        {takesFiles && (
+          <>
+            <input
+              ref={picker}
+              type="file"
+              multiple
+              hidden
+              accept={READABLE}
+              onChange={(e) => {
+                void add([...(e.target.files ?? [])]);
+                e.target.value = "";
+              }}
+            />
+            <button
+              type="button"
+              aria-label="Add files"
+              title="Add files"
+              onClick={() => picker.current?.click()}
+              className="grid size-9 place-items-center rounded-xl text-muted transition-colors hover:bg-raised hover:text-text"
+            >
+              <Paperclip size={17} />
+            </button>
+          </>
+        )}
         <ModelPicker />
         {model?.canThink && (
           <button
@@ -185,7 +323,7 @@ function Composer({ onSend, busy }: { onSend: (text: string, think: boolean) => 
             <Square size={14} fill="currentColor" />
           </button>
         ) : (
-          <button type="submit" aria-label="Send" title="Send" disabled={!text.trim()} className="grid size-10 place-items-center rounded-full bg-white text-black transition-colors hover:bg-[#dcdce0] disabled:bg-raised disabled:text-muted">
+          <button type="submit" aria-label="Send" title="Send" disabled={!ready} className="grid size-10 place-items-center rounded-full bg-white text-black transition-colors hover:bg-[#dcdce0] disabled:bg-raised disabled:text-muted">
             <ArrowUp size={19} />
           </button>
         )}
@@ -216,7 +354,7 @@ export function Chat({ chatId }: { chatId: string | null }) {
     scroller.current?.scrollTo({ top: scroller.current.scrollHeight });
   }, [chatId]);
 
-  const submit = (text: string, think: boolean) => {
+  const submit = (text: string, think: boolean, files: Attachment[] = []) => {
     if (!model) return;
     pinned.current = true;
     const title = text.split("\n")[0];
@@ -226,7 +364,7 @@ export function Chat({ chatId }: { chatId: string | null }) {
         title: chat?.title ?? (title.length > 60 ? `${title.slice(0, 57).trimEnd()}…` : title),
         modelId: model.id,
         updated: Date.now(),
-        messages: [...messages, { role: "user", content: text }],
+        messages: [...messages, { role: "user", content: text, ...(files.length && { files }) }],
       },
       think,
     );

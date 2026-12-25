@@ -115,7 +115,7 @@ fn steps(id: &str) -> u32 {
 // ---------- Spotting requests ----------
 
 static NOT_A_PICTURE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\b(svg|html|css|code|animat\w*|game|web ?(site|page)|charts?|graphs?|diagrams?|flowcharts?|prompts?|explain|describe|how|what|which|why|model|models|conclusions?)\b").unwrap()
+    Regex::new(r"(?i)\b(svg|html|css|code|animat\w*|game|web ?(site|page)|charts?|graphs?|diagrams?|flowcharts?|prompts?|explain|describe|how|what|which|why|model|models|conclusions?|documents?|docx?|word file|pdf|excel|xlsx|spreadsheets?|letter|contract|report|essay|cv|resume|invoice)\b").unwrap()
 });
 static PICTURE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?is)\b(?:generate|create|make|draw|paint|design|render|produce|show me|give me|want|need|imagine)\b.{0,40}?\b((?:image|picture|photo(?:graph)?|pic|portrait|wallpaper|painting|illustration|artwork|poster|drawing)s?)\b(.*)").unwrap()
@@ -123,7 +123,7 @@ static PICTURE: LazyLock<Regex> = LazyLock::new(|| {
 static DRAW: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?is)^\W*(?:(?:hey|hi|ok|okay|please|pls|now|can you|could you|will you|would you)[\s,]+)*(?:draw|paint|sketch)\s+(?:me\s+)?(.+)").unwrap()
 });
-static CHANGE: LazyLock<Regex> = LazyLock::new(|| {
+pub static CHANGE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)^\W*(?:(?:please|ok|okay|now|and|but|nice|great|cool)[\s,]+)*(make it|make the|make them|add|remove|change|with|without|same|another|again|more|less|try|instead|put|turn)\b").unwrap()
 });
 static AGAIN: LazyLock<Regex> = LazyLock::new(|| {
@@ -143,6 +143,9 @@ pub enum Request {
 /// chat models hand them over reliably. Returns what to paint.
 pub fn request(messages: &[Message]) -> Option<Request> {
     let (last, earlier) = messages.split_last()?;
+    if !last.files.is_empty() {
+        return None;
+    }
     let text = last.content.trim();
     if let Some(previous) = earlier.last().and_then(|m| m.picture.as_ref()) {
         if AGAIN.is_match(text) {
@@ -311,12 +314,7 @@ mod tests {
     use super::*;
 
     fn message(role: &str, content: &str) -> Message {
-        Message {
-            role: role.into(),
-            content: content.into(),
-            thinking: None,
-            picture: None,
-        }
+        Message::new(role, content)
     }
 
     fn said(text: &str) -> Vec<Message> {

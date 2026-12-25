@@ -52,7 +52,7 @@ export function Sidebar() {
         </NavItem>
       </nav>
 
-      <div className="mt-6 min-h-0 flex-1 overflow-y-auto px-3 pb-4">
+      <div className="mt-6 min-h-0 flex-1 overflow-y-auto px-3 pb-2">
         {chats.length > 0 && <h2 className="px-3 pb-2 text-sm text-muted">Chats</h2>}
         <ul>
           {chats.map((chat) => {

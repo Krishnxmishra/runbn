@@ -5,14 +5,17 @@ use tauri::ipc::Channel;
 use tauri::AppHandle;
 use tauri_plugin_updater::{Update, UpdaterExt};
 
+const UNREACHABLE: &str = "Couldn't reach GitHub. Check your internet and try again.";
+
 async fn find(handle: &AppHandle) -> Result<Option<Update>, tauri_plugin_updater::Error> {
     handle.updater()?.check().await
 }
 
-/// The new version, if there is one. Being offline is no reason to bother anyone.
+/// The new version, if there is one.
 #[tauri::command]
-pub async fn check_update(handle: AppHandle) -> Option<String> {
-    find(&handle).await.ok().flatten().map(|u| u.version)
+pub async fn check_update(handle: AppHandle) -> Result<Option<String>, String> {
+    let update = find(&handle).await.map_err(|_| UNREACHABLE)?;
+    Ok(update.map(|u| u.version))
 }
 
 /// Downloads and starts the installer, which closes runbn and opens the new version.
@@ -20,7 +23,7 @@ pub async fn check_update(handle: AppHandle) -> Option<String> {
 pub async fn install_update(handle: AppHandle, progress: Channel<f64>) -> Result<(), String> {
     let update = find(&handle)
         .await
-        .map_err(|_| "Couldn't reach GitHub. Check your internet and try again.")?
+        .map_err(|_| UNREACHABLE)?
         .ok_or("runbn is already up to date.")?;
     let mut received = 0;
     update

@@ -1,6 +1,8 @@
 //! Runs llama.cpp's server as a hidden background process and talks to it over localhost.
 
 use crate::assistant::{Briefing, PICTURE_TOOL, SEARCH_TOOL};
+use crate::documents;
+use crate::files;
 use crate::models::{Installed, Library};
 use crate::platform::{self, ChildGuard};
 use crate::store::{Message, Picture};
@@ -31,6 +33,8 @@ pub enum Event {
     Loading,
     /// The model is reading the conversation.
     Ready,
+    /// The files are too long for the model, so it only gets the parts that matter.
+    Partial,
     /// The model is looking through runbn's other models.
     Searching,
     /// An image model is at work.
@@ -354,13 +358,32 @@ impl Engine {
         let mut lookups: Vec<Value> = Vec::new();
         let mut tools = briefing.can_use_tools;
         let mut searches = 0;
+        // The rest is for the instructions, the conversation and the answer.
+        let mut room = (context.saturating_sub(1700) as f64 * 0.6) as usize;
+        let mut reading = files::prepare(&messages, room);
+        let has_files = !reading.system.is_empty();
+        let mut told = false;
+        let reminder = documents::reminder(&messages).unwrap_or("");
+        // Thoughts come first and don't fit the format.
+        let mut grammar = documents::grammar(reminder).filter(|_| !think);
 
         loop {
-            let mut conversation = vec![json!({ "role": "system", "content": briefing.system })];
+            if !told && !reading.excerpts.is_empty() {
+                told = true;
+                emit(Event::Partial);
+            }
+            let system = format!("{}{}", briefing.system, reading.system);
+            let mut conversation = vec![json!({ "role": "system", "content": system })];
             conversation.extend(history.iter().cloned());
+            if let Some(last) = conversation.last_mut() {
+                let question = last["content"].as_str().unwrap_or("");
+                last["content"] = json!(format!("{}{question}{reminder}", reading.excerpts));
+            }
             conversation.extend(lookups.iter().cloned());
             let mut body = json!({ "messages": conversation, "stream": true });
-            if tools {
+            if let Some(grammar) = grammar {
+                body["grammar"] = json!(grammar);
+            } else if tools {
                 body["tools"] = briefing.tools();
                 // After a few searches it has to answer with what it found.
                 body["tool_choice"] = json!(if searches < MAX_SEARCHES {
@@ -393,12 +416,19 @@ impl Engine {
                 let error = response.text().await.unwrap_or_default();
                 if error.contains("exceed_context_size") {
                     // Too long for the model's memory: forget the oldest exchange and try again.
+                    if history.len() <= 2 && has_files && room > 400 {
+                        room /= 2;
+                        reading = files::prepare(&messages, room);
+                        continue;
+                    }
                     if history.len() <= 2 {
                         return Err(
                             "That message is too long for this model. Try a shorter one.".into(),
                         );
                     }
                     history.drain(..2);
+                } else if grammar.take().is_some() {
+                    // Some chat formats can't be combined with one. The request itself remains.
                 } else if tools {
                     // Not every model's chat format supports tools. It still has the shortlist.
                     tools = false;

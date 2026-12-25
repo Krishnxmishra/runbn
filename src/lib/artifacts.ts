@@ -1,5 +1,5 @@
 export interface Artifact {
-  kind: "picture" | "page";
+  kind: "picture" | "page" | "document" | "table";
   title: string;
   code: string;
 }
@@ -11,7 +11,45 @@ export function asArtifact(language: string, code: string): Artifact | null {
   if (["svg", "xml", "html"].includes(language) && drawing) return { kind: "picture", title: titleOf(source) ?? "Picture", code: source };
   const page = /<(!doctype html|html|body|script|style|canvas|svg)[\s>]/i.test(source);
   if (language === "html" && page) return { kind: "page", title: titleOf(source) ?? "Page", code: source };
+  // Smaller models often call a document Markdown.
+  const written = ["markdown", "md"].includes(language) && /^#\s/.test(source) && source.length > 300;
+  if (DOCUMENT.includes(language) || written) return asDocument(source);
+  if (TABLE.includes(language)) return { kind: "table", title: "Spreadsheet", code: source };
   return null;
+}
+
+const DOCUMENT = ["document", "doc", "docx", "word", "pdf"];
+const TABLE = ["csv", "tsv", "excel", "xlsx", "spreadsheet"];
+
+export function asDocument(source: string): Artifact {
+  const heading = /^#{1,3}\s+(.+)$/m.exec(source)?.[1].replace(/[*_`]/g, "").trim();
+  return { kind: "document", title: heading?.slice(0, 80) || "Document", code: source };
+}
+
+/**
+ * Code inside a document would end it early, since both use the same marks. This gives the
+ * document longer marks, which Markdown allows for exactly this.
+ */
+export function widenDocuments(text: string): string {
+  const lines = text.split("\n");
+  let start = -1;
+  let inside = false;
+  lines.forEach((line, i) => {
+    const fence = /^\s*```(?!`)\s*([\w+#-]*)\s*$/.exec(line);
+    if (!fence) return;
+    if (start < 0) {
+      if ([...DOCUMENT, "markdown", "md"].includes(fence[1].toLowerCase())) start = i;
+      else inside = !!fence[1] || !inside;
+    } else if (fence[1]) inside = true;
+    else if (inside) inside = false;
+    else {
+      lines[start] = lines[start].replace("```", "``````");
+      lines[i] = "``````";
+      start = -1;
+    }
+  });
+  if (start >= 0) lines[start] = lines[start].replace("```", "``````");
+  return lines.join("\n");
 }
 
 function titleOf(source: string) {
@@ -19,14 +57,15 @@ function titleOf(source: string) {
   return title || undefined;
 }
 
-/** The document to load in the preview. Drawings are centred and scaled to fit. */
-export function documentFor({ kind, code }: Artifact): string {
+/** The page to load in the preview. Drawings are centred and scaled to fit. */
+export async function pageFor({ kind, code }: Artifact): Promise<string> {
   if (kind === "page") return code;
+  if (kind === "document") return (await import("./page")).documentPage(code);
+  if (kind === "table") return (await import("./page")).tablePage(code);
   const svg = code.slice(code.search(/<svg[\s>]/i));
   return `<!doctype html><meta charset="utf-8"><style>html,body{height:100%;margin:0;background:#fff}body{display:grid;place-items:center;padding:24px;box-sizing:border-box}svg{max-width:100%;max-height:100%;width:100%;height:100%}</style>${svg}`;
 }
 
-export function fileName({ kind, title }: Artifact): string {
-  const name = title.replace(/[^\p{L}\p{N} _-]/gu, "").trim().slice(0, 60) || "runbn";
-  return `${name}.${kind === "picture" ? "svg" : "html"}`;
+export function baseName({ title }: Artifact): string {
+  return title.replace(/[^\p{L}\p{N} _-]/gu, "").replace(/ +/g, " ").trim().slice(0, 60) || "runbn";
 }

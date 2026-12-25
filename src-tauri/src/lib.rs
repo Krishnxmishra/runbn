@@ -1,7 +1,9 @@
 mod assistant;
 mod catalog;
 mod compat;
+mod documents;
 mod engine;
+mod files;
 mod hardware;
 mod images;
 mod mcp;
@@ -19,7 +21,7 @@ use images::{Painter, Request};
 use models::{Installed, Library, Progress};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use store::{Conversation, Message};
+use store::{Attachment, Conversation, Message};
 use tauri::ipc::Channel;
 use tauri::{Emitter, Manager, RunEvent, State};
 
@@ -35,6 +37,9 @@ struct App {
     tasks: tasks::Tasks,
     /// The page in the preview panel, with a number so each one gets its own address.
     artifact: Mutex<(u64, String)>,
+    /// The page being turned into a PDF.
+    printing: tokio::sync::Mutex<()>,
+    print: Mutex<String>,
 }
 
 impl App {
@@ -279,6 +284,67 @@ fn save_artifact(handle: tauri::AppHandle, name: String, content: String) -> Res
     store::save_new(&downloads(&handle)?, &name, content.as_bytes())
 }
 
+/// The text of a file, sent as raw bytes with its name in a header.
+#[tauri::command(async)]
+fn read_document(request: tauri::ipc::Request) -> Result<Attachment> {
+    files::read(&sent_name(&request)?, sent_bytes(&request)?)
+}
+
+/// Saves a finished file to the Downloads folder.
+#[tauri::command(async)]
+fn save_document(handle: tauri::AppHandle, request: tauri::ipc::Request) -> Result<String> {
+    store::save_new(
+        &downloads(&handle)?,
+        &sent_name(&request)?,
+        sent_bytes(&request)?,
+    )
+}
+
+fn sent_name(request: &tauri::ipc::Request) -> Result<String> {
+    // Headers only carry plain letters, so the name arrives as a JSON string with escapes.
+    request
+        .headers()
+        .get("name")
+        .and_then(|name| serde_json::from_slice(name.as_bytes()).ok())
+        .ok_or_else(|| "The file has no name.".into())
+}
+
+fn sent_bytes<'a>(request: &'a tauri::ipc::Request) -> Result<&'a [u8]> {
+    match request.body() {
+        tauri::ipc::InvokeBody::Raw(bytes) => Ok(bytes),
+        _ => Err("The file couldn't be passed on.".into()),
+    }
+}
+
+#[tauri::command(async)]
+fn save_workbook(
+    handle: tauri::AppHandle,
+    name: String,
+    rows: Vec<Vec<documents::Cell>>,
+) -> Result<String> {
+    let bytes = documents::workbook(&rows)?;
+    store::save_new(&downloads(&handle)?, &format!("{name}.xlsx"), &bytes)
+}
+
+#[tauri::command]
+async fn save_pdf(
+    handle: tauri::AppHandle,
+    app: State<'_, App>,
+    name: String,
+    html: String,
+    letter: bool,
+) -> Result<String> {
+    let _one_at_a_time = app.printing.lock().await;
+    *app.print.lock().unwrap() = html;
+    let address = if cfg!(windows) {
+        "http://artifact.localhost/print"
+    } else {
+        "artifact://localhost/print"
+    };
+    let bytes = documents::pdf(&handle, address, letter).await?;
+    store::save_new(&downloads(&handle)?, &format!("{name}.pdf"), &bytes)
+}
+
 #[tauri::command(async)]
 fn save_picture(
     handle: tauri::AppHandle,
@@ -319,8 +385,13 @@ fn stop_job(app: State<App>) {
     app.tasks.stop_job()
 }
 
-fn serve_artifact(app: &tauri::AppHandle) -> tauri::http::Response<Vec<u8>> {
-    let page = app.state::<App>().artifact.lock().unwrap().1.clone();
+fn serve_artifact(app: &tauri::AppHandle, path: &str) -> tauri::http::Response<Vec<u8>> {
+    let state = app.state::<App>();
+    let page = if path == "/print" {
+        state.print.lock().unwrap().clone()
+    } else {
+        state.artifact.lock().unwrap().1.clone()
+    };
     tauri::http::Response::builder()
         .header("Content-Type", "text/html; charset=utf-8")
         .header("Content-Security-Policy", ARTIFACT_POLICY)
@@ -341,6 +412,29 @@ fn serve_picture(app: &tauri::AppHandle, path: &str) -> tauri::http::Response<Ve
         .expect("valid response")
 }
 
+/// How often this launch has been tried again already.
+const RETRY: &str = "RUNBN_RETRY";
+
+/// Right after runbn closes, Windows may need a moment to let go of its browser files, and a new
+/// window can't open until then ("the requested resource is in use"). Start over shortly after.
+/// Returns false if this crash is something else, or has been retried enough.
+fn start_again(crash: &str) -> bool {
+    let tried: u32 = std::env::var(RETRY)
+        .ok()
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(0);
+    if !crash.contains("0x800700AA") || tried >= 15 {
+        return false;
+    }
+    std::env::current_exe()
+        .and_then(|exe| {
+            std::process::Command::new(exe)
+                .env(RETRY, (tried + 1).to_string())
+                .spawn()
+        })
+        .is_ok()
+}
+
 /// Keeps the reason for the last crash in the data folder, since there is no window to show it.
 fn log_crashes(identifier: &str) {
     let Some(folder) = dirs::data_local_dir().map(|d| d.join(identifier)) else {
@@ -349,6 +443,9 @@ fn log_crashes(identifier: &str) {
     let usual = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |crash| {
         let text = format!("runbn {}\n{crash}\n", env!("CARGO_PKG_VERSION"));
+        if start_again(&text) {
+            std::process::exit(0);
+        }
         let _ = std::fs::create_dir_all(&folder);
         let _ = std::fs::write(folder.join("crash.log"), text);
         usual(crash);
@@ -365,6 +462,10 @@ pub fn connect() {
 
 pub fn run() {
     let context = tauri::generate_context!();
+    if std::env::var_os(RETRY).is_some() {
+        // The copy that started this one has to be gone, or it counts as already running.
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
     log_crashes(&context.config().identifier);
     tauri::Builder::default()
         // A second copy would load a second model. Bring the first one forward instead.
@@ -376,8 +477,8 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .register_uri_scheme_protocol("artifact", |context, _| {
-            serve_artifact(context.app_handle())
+        .register_uri_scheme_protocol("artifact", |context, request| {
+            serve_artifact(context.app_handle(), request.uri().path())
         })
         .register_uri_scheme_protocol("picture", |context, request| {
             serve_picture(context.app_handle(), request.uri().path())
@@ -406,6 +507,8 @@ pub fn run() {
                 library: Library::new(data.join("models"), http.clone(), listener),
                 engine: Engine::new(runtime, data.join("engine.log")),
                 artifact: Mutex::default(),
+                printing: Default::default(),
+                print: Default::default(),
                 tasks: Default::default(),
                 models: Mutex::new(models),
                 data,
@@ -433,6 +536,10 @@ pub fn run() {
             preview_artifact,
             save_artifact,
             save_picture,
+            read_document,
+            save_document,
+            save_workbook,
+            save_pdf,
             connect_status,
             set_connect,
             stop_job,

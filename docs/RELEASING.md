@@ -14,7 +14,7 @@ Installed copies only accept updates signed with the private key that matches `p
 
 ## Publish a version
 
-1. Set the new version in `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and `package.json`. If a major feature was added or removed, note it under **Version history** in `website/docs.template.html`.
+1. Set the new version in `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and `package.json`. Set `NEWS` in `src/components/UpdateNotice.tsx`, which people see once after updating. If a major feature was added or removed, note it under **Version history** in `website/docs.template.html`.
 2. Build the signed installer:
 
    ```sh

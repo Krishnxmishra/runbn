@@ -14,6 +14,12 @@ pub struct Message {
     /// Set when the answer is a picture instead of words.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picture: Option<Picture>,
+    /// Files the user added to this message.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<Attachment>,
+    /// The files were too long, so this answer is based on parts of them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub partial: bool,
 }
 
 impl Message {
@@ -23,8 +29,20 @@ impl Message {
             content: content.into(),
             thinking: None,
             picture: None,
+            files: vec![],
+            partial: false,
         }
     }
+}
+
+/// A file someone added to a chat. Only its text is kept.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Attachment {
+    pub name: String,
+    pub text: String,
+    /// The end is missing because the file is enormous.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cut: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -122,7 +140,7 @@ pub fn save_new(folder: &Path, name: &str, content: &[u8]) -> Result<String, Str
     } else {
         stem.trim()
     };
-    let extension = ["svg", "png"]
+    let extension = ["svg", "png", "docx", "pdf", "xlsx"]
         .into_iter()
         .find(|e| *e == extension)
         .unwrap_or("html");
@@ -164,12 +182,7 @@ mod tests {
             title: "Hello".into(),
             model_id: "x/y".into(),
             updated: 1,
-            messages: vec![Message {
-                role: "user".into(),
-                content: "Hi".into(),
-                thinking: None,
-                picture: None,
-            }],
+            messages: vec![Message::new("user", "Hi")],
         };
         save(&dir, &chat).unwrap();
         chat.id = "b-2".into();

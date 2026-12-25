@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>runbn documentation</title>
-    <meta name="description" content="How to install runbn, choose a model, make pictures and connect your coding apps." />
+    <meta name="description" content="How to install runbn, choose a model, work with files, make pictures and connect your coding apps." />
     <meta name="theme-color" content="#000000" />
     <link rel="icon" href="icon.svg" type="image/svg+xml" />
     <link rel="preload" href="figtree.woff2" as="font" type="font/woff2" crossorigin />
@@ -17,6 +17,7 @@
         <a href="#start">Get started</a>
         <a href="#models">Choose a model</a>
         <a href="#chat">Chat</a>
+        <a href="#files">Read and make files</a>
         <a href="#pictures">Make pictures</a>
         <a href="#connect">Connect coding apps</a>
         <a href="#data">Your data</a>
@@ -69,6 +70,24 @@
   <li><strong>Very long chats:</strong> the model forgets the oldest messages once its memory is full. You can still scroll back to them.</li>
 </ul>
 <p>Models can be wrong, and they don't know today's news. Check anything important.</p>
+</section>
+
+<section id="files">
+<h2>Read and make files</h2>
+<h3>Ask about a file</h3>
+<p>Click the paperclip under the message box, or drop files anywhere in the window. Then ask your question. The files are read on your PC and aren't sent anywhere.</p>
+<ul>
+  <li>runbn reads PDF, Word (.docx), Excel, PowerPoint (.pptx) and text files up to 50 MB.</li>
+  <li>If a file is too long for the model to read at once, it gets the parts that match your question, and runbn tells you so. Specific questions work best then.</li>
+  <li>Scanned PDFs and photos can't be read, because the models only understand text.</li>
+</ul>
+<h3>Make a file</h3>
+<ol>
+  <li>Ask for one, such as “Write a letter to my landlord as a Word document” or “Make a monthly budget spreadsheet”.</li>
+  <li>It opens beside the chat. Ask for changes until it's right.</li>
+  <li>Click <strong>Word</strong>, <strong>PDF</strong> or <strong>Excel</strong> to save it to your Downloads folder.</li>
+</ol>
+<p>To save any longer answer as Word or PDF, click <strong>Open as document</strong> under it. Always check numbers and facts, especially from small models.</p>
 </section>
 
 <section id="pictures">
@@ -130,7 +149,7 @@
 <h2>Your data</h2>
 <p>Everything is kept on your PC in this folder. Paste it into the File Explorer address bar to open it:</p>
 <pre>%LOCALAPPDATA%\app.runbn.desktop</pre>
-<p>Chats, pictures and models are inside. Deleting a chat also deletes its pictures. There are no accounts and no tracking.</p>
+<p>Chats, pictures and models are inside. A chat also keeps the text of the files you added to it. Deleting a chat also deletes its pictures. There are no accounts and no tracking.</p>
 <p>runbn contacts Hugging Face to load the model list and download models. Hugging Face can see your IP address and what you download, but not your chats. It also asks GitHub whether there's a new version of runbn.</p>
 <p>To remove runbn, open Windows <strong>Settings</strong>, then <strong>Apps</strong>. If any models are left afterwards, delete the folder above.</p>
 </section>
@@ -155,7 +174,12 @@
 
 <section id="versions">
 <h2>Version history</h2>
-<p>The version you have is listed in Windows <strong>Settings</strong>, under <strong>Apps</strong>. Every installer is on the <a href="{{REPO}}/releases">releases page</a>.</p>
+<p>The version you have is at the bottom of the sidebar. Every installer is on the <a href="{{REPO}}/releases">releases page</a>.</p>
+<h3>0.2.0 <span class="fine">25 December 2026</span></h3>
+<ul>
+  <li>Add PDF, Word, Excel, PowerPoint and text files to a chat.</li>
+  <li>Make Word, PDF and Excel files.</li>
+</ul>
 <h3>0.1.1 <span class="fine">25 December 2026</span></h3>
 <ul>
   <li>runbn can update itself.</li>

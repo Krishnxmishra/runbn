@@ -1,24 +1,49 @@
 import { Download, RotateCw, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
-import { documentFor, fileName } from "../lib/artifacts";
+import { baseName, pageFor, type Artifact } from "../lib/artifacts";
 import { useApp } from "../state";
 import { CopyButton } from "./Markdown";
 import { IconButton } from "./ui";
 
-/** Shows a picture or page the AI made, in a sandbox with no access to the app or the internet. */
+// North America prints on Letter, everyone else on A4.
+const letter = /-(US|CA|MX|PH)$/.test(navigator.language);
+
+/** The ways to save something, by the name on the button. Each returns the file name it used. */
+function formats(artifact: Artifact): Record<string, () => Promise<string>> {
+  const name = baseName(artifact);
+  switch (artifact.kind) {
+    case "document":
+      return {
+        Word: async () => api.saveDocument(`${name}.docx`, await (await import("../lib/word")).wordFile(artifact.code, artifact.title, letter)),
+        PDF: async () => api.savePdf(name, await pageFor(artifact), letter),
+      };
+    case "table":
+      return {
+        Excel: async () => {
+          const { parseTable, toCells } = await import("../lib/table");
+          return api.saveWorkbook(name, toCells(parseTable(artifact.code)));
+        },
+      };
+    default:
+      return { Save: () => api.saveArtifact(`${name}.${artifact.kind === "picture" ? "svg" : "html"}`, artifact.code) };
+  }
+}
+
+/** Shows a picture, page or document the AI made, in a sandbox with no access to the app or the internet. */
 export function ArtifactPanel() {
   const { artifact, setArtifact, setNotice } = useApp();
   const [tab, setTab] = useState<"preview" | "code">("preview");
   const [address, setAddress] = useState("");
   const [round, setRound] = useState(0);
+  const [saving, setSaving] = useState("");
 
   useEffect(() => {
     if (!artifact) return;
     let current = true;
     setTab("preview");
-    api
-      .preview(documentFor(artifact))
+    pageFor(artifact)
+      .then(api.preview)
       .then((url) => current && setAddress(url))
       .catch((error) => setNotice(String(error)));
     return () => {
@@ -27,6 +52,17 @@ export function ArtifactPanel() {
   }, [artifact, setNotice]);
 
   if (!artifact) return null;
+  const plays = artifact.kind === "page" || artifact.kind === "picture";
+  const save = async (format: string, make: () => Promise<string>) => {
+    setSaving(format);
+    try {
+      setNotice(`Saved to Downloads as ${await make()}`);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : String(error));
+    } finally {
+      setSaving("");
+    }
+  };
   return (
     <section
       aria-label={artifact.title}
@@ -43,28 +79,29 @@ export function ArtifactPanel() {
               onClick={() => setTab(key)}
               className={`h-7 rounded-full px-3 text-sm font-medium ${tab === key ? "bg-white text-black" : "text-muted hover:text-text"}`}
             >
-              {key === "preview" ? "Preview" : "Code"}
+              {key === "preview" ? "Preview" : plays ? "Code" : "Text"}
             </button>
           ))}
         </div>
-        {tab === "preview" ? (
+        {tab === "preview" && plays ? (
           <IconButton label="Play again" onClick={() => setRound(round + 1)}>
             <RotateCw size={16} />
           </IconButton>
         ) : (
-          <CopyButton text={() => artifact.code} />
+          tab === "code" && <CopyButton text={() => artifact.code} />
         )}
-        <IconButton
-          label="Save to Downloads"
-          onClick={() =>
-            void api
-              .saveArtifact(fileName(artifact), artifact.code)
-              .then((name) => setNotice(`Saved to Downloads as ${name}`))
-              .catch((error) => setNotice(String(error)))
-          }
-        >
-          <Download size={17} />
-        </IconButton>
+        {Object.entries(formats(artifact)).map(([format, make]) => (
+          <button
+            key={format}
+            type="button"
+            disabled={!!saving}
+            title="Save to Downloads"
+            onClick={() => void save(format, make)}
+            className="inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-sm font-medium text-muted transition-colors hover:bg-raised hover:text-text disabled:opacity-60"
+          >
+            <Download size={15} /> {saving === format ? "Saving…" : format}
+          </button>
+        ))}
         <IconButton label="Close" onClick={() => setArtifact(null)}>
           <X size={18} />
         </IconButton>
