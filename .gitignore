@@ -1,0 +1,8 @@
+node_modules/
+dist/
+website/dist/
+src-tauri/target/
+src-tauri/gen/
+src-tauri/runtime/
+*.log
+.DS_Store

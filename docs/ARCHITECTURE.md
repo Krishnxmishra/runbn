@@ -1,0 +1,55 @@
+# How runbn works
+
+```
+React interface (src/)
+   │  Tauri commands and events
+Rust backend (src-tauri/src/)
+   ├─ hardware.rs   what this PC has
+   ├─ catalog.rs    models from Hugging Face, filtered and cached
+   ├─ compat.rs     will it run, how fast, and which version to pick
+   ├─ models.rs     downloads and installed models
+   ├─ engine.rs     starts llama.cpp and streams replies
+   ├─ assistant.rs  what models are told about runbn, and their tools
+   ├─ images.rs     image models, spotting picture requests, painting
+   ├─ mcp.rs        `runbn mcp`, the process coding apps start
+   ├─ tasks.rs      jobs those apps hand to local models
+   ├─ store.rs      conversations as JSON files
+   └─ platform/     everything specific to one operating system
+```
+
+## Choices worth knowing
+
+**Engine.** llama.cpp's server ships inside the installer, so there is nothing to set up. The Vulkan build covers NVIDIA, AMD and Intel graphics in one 57 MB folder and falls back to the processor. It listens on `127.0.0.1` with a random port and key, and Windows closes it if the app crashes.
+
+**Pictures.** stable-diffusion.cpp ships next to llama.cpp. Each picture is one short-lived process, so its memory is free again afterwards, and the chat model is unloaded first. The two image models are listed by hand in `images.rs`, because each needs three matching files from different places.
+
+A picture request reaches the image model in one of three ways: the wording is plainly a request in English (`images::request`), a chat model of 1.5B or more calls the `create_picture` tool, or the user picked the image model in the menu. If no image model is installed, runbn suggests one with an Install button.
+
+**Connecting other apps.** Coding apps start `runbn.exe mcp`, which speaks MCP over stdin and stdout and passes each call to the open app on `127.0.0.1`, using a random port and key from `connect.json`. There is only one engine, so chats and jobs share it, and jobs wait while the user is chatting or a picture is being made. Jobs read `.csv`, `.tsv`, `.jsonl` and `.txt` files and always write a new file. Labels are enforced with a grammar. A job doesn't resume if runbn is closed, but finished rows are kept.
+
+**Which models are listed.** Anyone can upload to Hugging Face, so runbn reads from a short list of publishers and shows only models made by known organisations. It leaves out models that aren't for text chat, need a sign-in, or use an architecture the bundled engine can't load. The lists are at the top of `catalog.rs`.
+
+**Compatibility.** Memory is estimated as model file + conversation cache + working buffers, compared with what the PC can spare after Windows takes its share. Speed is memory bandwidth divided by the bytes read per word, using typical bandwidth for processors, integrated graphics and graphics cards. These are approximations, and the interface says so.
+
+**Which version is installed.** The best rating wins, then the best quality up to Q6. Versions below Q4 are offered only if nothing better runs.
+
+**Downloads.** Files are resumed with range requests, retried when the connection drops, and checked against the SHA-256 that Hugging Face publishes. Unfinished downloads survive a restart.
+
+**Long chats.** When a conversation outgrows the model's memory, the oldest exchanges are left out of what the model sees. They stay visible in the chat.
+
+## Known limits
+
+- Windows on x64 only.
+- Models can draw pictures and animations as code (SVG and HTML), shown in a sandboxed panel. Photos and artwork need an image model.
+- Image models make square pictures from text only: 1024 px with a graphics card, 768 px on integrated graphics, 512 px without either. They can't edit pictures. A follow-up such as "make it darker" makes a new picture from the combined description.
+- Chat models can't look at pictures.
+- The smallest chat models only hand over picture requests written in English.
+- Speed is estimated from typical hardware, not measured on the PC.
+- Releases are unsigned, so Windows SmartScreen shows a warning.
+- There is no automatic update.
+
+## Adding macOS
+
+1. Add `platform/macos.rs` with `detect_gpus`, `prepare_command`, `ChildGuard`, `ENGINE_BINARY` and `IMAGE_BINARY`.
+2. Teach `scripts/fetch-runtime.mjs` to fetch the macOS builds of both engines.
+3. Add `dmg` to the bundle targets and a macOS job to the release workflow.

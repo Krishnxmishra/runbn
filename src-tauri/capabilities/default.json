@@ -1,0 +1,10 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Main window: core IPC plus opening https links and the setup screens of VS Code and Cursor",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    { "identifier": "opener:allow-open-url", "allow": [{ "url": "https://*" }, { "url": "vscode:mcp/install*" }, { "url": "cursor://anysphere.cursor-deeplink/mcp/install*" }] }
+  ]
+}

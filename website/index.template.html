@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>runbn: run AI models on your own computer</title>
+    <meta name="description" content="Discover, download and chat with open-weight AI models, right on your computer. Free and open source, for Windows." />
+    <meta property="og:title" content="runbn: run your AI locally" />
+    <meta property="og:description" content="Discover, download and chat with open-weight AI models, right on your computer." />
+    <meta property="og:image" content="{{SITE}}/screenshots/chat.png" />
+    <meta name="theme-color" content="#000000" />
+    <link rel="icon" href="icon.svg" type="image/svg+xml" />
+    <link rel="preload" href="figtree.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <defs>
+        <symbol id="bunny" viewBox="8 4 476 256"><path fill="#fff" fill-rule="evenodd" d="{{BUNNY}}" /></symbol>
+        <symbol id="wordmark" viewBox="4 6 614 168">
+          <path fill="#fff" fill-rule="evenodd" d="{{WORD_RUN}}" />
+          <path fill="#fff" fill-rule="evenodd" transform="translate(347 0)" d="{{WORD_BN}}" />
+        </symbol>
+      </defs>
+    </svg>
+
+    <header class="bar">
+      <div class="wrap">
+      <a class="logo" href="#top" aria-label="runbn home">
+        <svg class="logo-bunny" aria-hidden="true"><use href="#bunny" /></svg>
+        <svg class="logo-word" aria-hidden="true"><use href="#wordmark" /></svg>
+      </a>
+      <nav aria-label="Main">
+        <a href="#steps-title">How it works</a>
+        <a href="#privacy">Privacy</a>
+        <a href="{{REPO}}">GitHub</a>
+      </nav>
+      </div>
+    </header>
+
+    <main id="top">
+      <section class="hero wrap">
+        <h1>Run powerful AI models locally. It's ridiculously easy.</h1>
+        <p class="lead">Discover, download and chat with open-weight AI models, right on your computer.</p>
+        <div class="cta">
+          <a class="button" href="{{DOWNLOAD}}">Download for Windows</a>
+          <p>Free and open source. For Windows 10 and 11.</p>
+        </div>
+        <div class="stage">
+          <img class="runner" src="bunny-run.svg" alt="" />
+          <div class="slides">
+            <img src="screenshots/answer.png" width="1180" height="780" alt="A chat in runbn explaining how a rainbow forms" class="on" />
+            <img src="screenshots/chat.png" width="1180" height="780" alt="A chat in runbn where the model built a bouncing ball animation, shown beside the conversation" />
+            <img src="screenshots/maths.png" width="1180" height="780" alt="A chat in runbn solving a quadratic equation step by step" />
+            <img src="screenshots/picture.png" width="1180" height="780" alt="A chat in runbn where the user asked for a photo of a cabin by a lake and got one" />
+          </div>
+        </div>
+        <div class="tabs" role="group" aria-label="Examples of runbn in use">
+          <button type="button" aria-pressed="true">Ask a question</button>
+          <button type="button" aria-pressed="false">Build something</button>
+          <button type="button" aria-pressed="false">Solve a problem</button>
+          <button type="button" aria-pressed="false">Make a picture</button>
+        </div>
+      </section>
+
+      <section class="points wrap" aria-label="Why runbn">
+        <div>
+          <h2>One-click installation</h2>
+          <p>Click Install and runbn downloads the model, sets it up and tells you when it's ready to chat.</p>
+        </div>
+        <div>
+          <h2>Private and local</h2>
+          <p>The AI runs on your own processor and graphics card. Your chats are saved on your PC and nowhere else.</p>
+        </div>
+        <div>
+          <h2>No technical knowledge required</h2>
+          <p>No terminal, no settings to work out, no account. If you can install an app, you can use this.</p>
+        </div>
+      </section>
+
+      <section class="feature wrap">
+        <div class="copy">
+          <h2>It knows what your PC can handle</h2>
+          <p>runbn checks your memory and graphics, then labels every model, from “Runs great” to “Not compatible”. It also picks the right version of each one for you.</p>
+          <p class="fine">Speed labels are estimates, so your results may differ a little.</p>
+        </div>
+        <img loading="lazy" src="screenshots/models.png" width="1180" height="780" alt="The Discover page, listing models with labels for how well they run on this PC" />
+      </section>
+
+      <section class="steps wrap" aria-labelledby="steps-title">
+        <h2 id="steps-title">Run your first model in four steps</h2>
+        <ol>
+          <li><svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3"></path><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><path d="m7 10 5 5 5-5"></path></svg><h3>Get runbn</h3><p>Download the installer and open it. There's no account to create.</p></li>
+          <li><svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20v2"></path><path d="M12 2v2"></path><path d="M17 20v2"></path><path d="M17 2v2"></path><path d="M2 12h2"></path><path d="M2 17h2"></path><path d="M2 7h2"></path><path d="M20 12h2"></path><path d="M20 17h2"></path><path d="M20 7h2"></path><path d="M7 20v2"></path><path d="M7 2v2"></path><rect x="4" y="4" width="16" height="16" rx="2"></rect><rect x="8" y="8" width="8" height="8" rx="1"></rect></svg><h3>Pick a model</h3><p>runbn checks your PC and suggests one that suits it. You can also browse the full list.</p></li>
+          <li><svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4.1 12 6"></path><path d="m5.1 8-2.9-.8"></path><path d="m6 12-1.9 2"></path><path d="M7.2 2.2 8 5.1"></path><path d="M9.037 9.69a.498.498 0 0 1 .653-.653l11 4.5a.5.5 0 0 1-.074.949l-4.349 1.041a1 1 0 0 0-.74.739l-1.04 4.35a.5.5 0 0 1-.95.074z"></path></svg><h3>Click Install</h3><p>The model downloads and sets itself up. You can pause and carry on later.</p></li>
+          <li><svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719"></path></svg><h3>Start chatting</h3><p>Ask your first question. From here on, it works without internet.</p></li>
+        </ol>
+        <p class="note"><strong>Windows may show a blue “protected your PC” box.</strong> runbn is a free hobby project without a paid signing certificate, so Windows doesn't recognise it yet. Choose “More info”, then “Run anyway”. The code is <a href="{{REPO}}">open for anyone to check</a>.</p>
+      </section>
+
+      <section class="privacy wrap" id="privacy">
+        <div class="copy">
+          <h2>What stays, and what goes online</h2>
+          <p>Local means the model file sits on your drive and your own hardware does the thinking. Your messages have no reason to go anywhere, so they don't.</p>
+        </div>
+        <table>
+          <tbody>
+            <tr><th scope="row">Your chats and pictures</th><td>Stay on your PC</td></tr>
+            <tr><th scope="row">Your hardware details</th><td>Stay on your PC</td></tr>
+            <tr><th scope="row">Browsing models</th><td class="net">Fetches the public list from Hugging Face</td></tr>
+            <tr><th scope="row">Installing a model</th><td class="net">Downloads the file from Hugging Face</td></tr>
+            <tr><th scope="row">Accounts, ads, tracking</th><td>There are none</td></tr>
+          </tbody>
+        </table>
+        <p class="fine">As with any website, Hugging Face can see your IP address and which model you download. Once a model is installed you can unplug from the internet and keep chatting.</p>
+      </section>
+
+      <section class="close wrap">
+        <svg aria-hidden="true"><use href="#bunny" /></svg>
+        <h2>Run your AI locally.</h2>
+        <a class="button" href="{{DOWNLOAD}}">Download for Windows</a>
+      </section>
+    </main>
+
+    <footer class="wrap">
+      <p>runbn is open source under the MIT License.</p>
+      <a href="{{REPO}}">View the code on GitHub</a>
+    </footer>
+    <script>
+      // Moves through the examples until someone picks one.
+      const slides = [...document.querySelectorAll(".slides img")];
+      const tabs = [...document.querySelectorAll(".tabs button")];
+      const stage = document.querySelector(".stage");
+      let current = 0;
+      const show = (next) => {
+        current = next;
+        slides.forEach((slide, i) => slide.classList.toggle("on", i === next));
+        tabs.forEach((tab, i) => tab.setAttribute("aria-pressed", i === next));
+      };
+      const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const timer = still ? 0 : setInterval(() => stage.matches(":hover") || document.hidden || show((current + 1) % slides.length), 5000);
+      tabs.forEach((tab, i) => tab.addEventListener("click", () => (clearInterval(timer), show(i))));
+    </script>
+  </body>
+</html>

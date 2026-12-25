@@ -1,0 +1,435 @@
+mod assistant;
+mod catalog;
+mod compat;
+mod engine;
+mod hardware;
+mod images;
+mod mcp;
+mod models;
+mod platform;
+mod store;
+mod tasks;
+
+use assistant::Briefing;
+use catalog::{Catalog, Model};
+use engine::{Engine, Event};
+use hardware::Hardware;
+use images::{Painter, Request};
+use models::{Installed, Library, Progress};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use store::{Conversation, Message};
+use tauri::ipc::Channel;
+use tauri::{Emitter, Manager, RunEvent, State};
+
+struct App {
+    data: PathBuf,
+    http: reqwest::Client,
+    library: Arc<Library>,
+    engine: Engine,
+    /// Locked while a picture is being made, so there is only ever one.
+    painter: tokio::sync::Mutex<Painter>,
+    models: Mutex<Vec<Model>>,
+    /// Work handed over by other apps.
+    tasks: tasks::Tasks,
+    /// The page in the preview panel, with a number so each one gets its own address.
+    artifact: Mutex<(u64, String)>,
+}
+
+impl App {
+    fn hardware(&self) -> Hardware {
+        hardware::detect(&self.data)
+    }
+    fn conversations(&self) -> PathBuf {
+        self.data.join("conversations")
+    }
+    fn pictures(&self) -> PathBuf {
+        self.data.join("pictures")
+    }
+}
+
+type Result<T> = std::result::Result<T, String>;
+
+#[tauri::command(async)]
+fn detect_hardware(app: State<App>) -> Hardware {
+    app.hardware()
+}
+
+#[tauri::command]
+async fn list_models(app: State<'_, App>, refresh: bool) -> Result<Catalog> {
+    let (mut models, offline) =
+        catalog::load(&app.http, &app.data.join("catalog.json"), refresh).await?;
+    models.extend(images::models());
+    let listings = catalog::list_for(&app.hardware(), &models);
+    *app.models.lock().unwrap() = models;
+    Ok(Catalog {
+        models: listings,
+        offline,
+    })
+}
+
+#[tauri::command(async)]
+fn install_model(app: State<App>, id: String) -> Result<()> {
+    let models = app.models.lock().unwrap();
+    let model = models
+        .iter()
+        .find(|m| m.id == id)
+        .ok_or("Refresh the model list and try again.")?;
+    let (variant, _) =
+        compat::best_variant(&app.hardware(), model).ok_or("This model has no usable files.")?;
+    app.library.install(model, variant)
+}
+
+#[tauri::command(async)]
+fn pause_download(app: State<App>, id: String) {
+    app.library.pause(&id)
+}
+
+#[tauri::command(async)]
+fn resume_download(app: State<App>, id: String) -> Result<()> {
+    app.library.resume(&id)
+}
+
+#[tauri::command(async)]
+fn cancel_download(app: State<App>, id: String) -> Result<()> {
+    app.library.cancel(&id)
+}
+
+#[tauri::command(async)]
+fn list_installed(app: State<App>) -> Vec<Installed> {
+    app.library.installed()
+}
+
+#[tauri::command(async)]
+fn list_downloads(app: State<App>) -> Vec<Progress> {
+    app.library.unfinished()
+}
+
+#[tauri::command]
+async fn delete_model(app: State<'_, App>, id: String) -> Result<()> {
+    // Windows won't delete files that are in use.
+    app.tasks.stop_job();
+    app.engine.stop_reply();
+    app.engine.unload(Some(&id)).await;
+    let _idle = app.painter.lock().await;
+    app.library.delete(&id)
+}
+
+#[tauri::command(async)]
+fn list_conversations(app: State<App>) -> Vec<Conversation> {
+    store::list(&app.conversations())
+}
+
+#[tauri::command(async)]
+fn load_conversation(app: State<App>, id: String) -> Result<Conversation> {
+    store::load(&app.conversations(), &id)
+}
+
+#[tauri::command(async)]
+fn save_conversation(app: State<App>, conversation: Conversation) -> Result<()> {
+    store::save(&app.conversations(), &conversation)
+}
+
+#[tauri::command(async)]
+fn delete_conversation(app: State<App>, id: String) -> Result<()> {
+    // Its pictures go with it.
+    if let Ok(chat) = store::load(&app.conversations(), &id) {
+        for picture in chat.messages.iter().filter_map(|m| m.picture.as_ref()) {
+            if let Some(path) = images::picture_path(&app.pictures(), &picture.file) {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
+    store::delete(&app.conversations(), &id)
+}
+
+#[tauri::command]
+async fn send_message(
+    app: State<'_, App>,
+    model_id: String,
+    messages: Vec<Message>,
+    think: bool,
+    events: Channel<Event>,
+) -> Result<()> {
+    let model = app
+        .library
+        .get(&model_id)
+        .filter(|m| m.complete)
+        .ok_or("This model isn't installed any more. Choose another one.")?;
+    let hardware = app.hardware();
+    let installed = app.library.installed();
+    let turn = app.engine.start_turn();
+    let _chatting = app.engine.chatting();
+    let send = move |event| {
+        let _ = events.send(event);
+    };
+
+    // The chosen model if it makes pictures, otherwise any installed one that does.
+    let painter = if model.makes_pictures() {
+        Some(&model)
+    } else {
+        installed.iter().find(|m| m.makes_pictures())
+    };
+    let request = images::request(&messages);
+    if model.makes_pictures() {
+        let prompt = match request {
+            Some(Request::Picture(prompt) | Request::Drawing(prompt)) => prompt,
+            None => messages
+                .last()
+                .map(|m| m.content.clone())
+                .unwrap_or_default(),
+        };
+        return paint(&app, turn, &hardware, &model, &prompt, &send).await;
+    }
+    if let (Some(painter), Some(Request::Picture(prompt) | Request::Drawing(prompt))) =
+        (painter, &request)
+    {
+        return paint(&app, turn, &hardware, painter, prompt, &send).await;
+    }
+
+    let context = compat::context_for(&hardware, &model);
+    let briefing = {
+        let models = app.models.lock().unwrap();
+        Briefing::new(&hardware, &model, &installed, &models)
+    };
+    if let Some(Request::Picture(_)) = request {
+        send(Event::Text {
+            text: briefing.suggest_painter(),
+        });
+        send(Event::Done { truncated: false });
+        return Ok(());
+    }
+    let picture = app
+        .engine
+        .reply(
+            turn,
+            &app.library,
+            &model,
+            context,
+            messages,
+            think,
+            &briefing,
+            &send,
+        )
+        .await?;
+    match (picture, painter) {
+        (Some(prompt), Some(painter)) => {
+            paint(&app, turn, &hardware, painter, &prompt, &send).await
+        }
+        _ => Ok(()),
+    }
+}
+
+async fn paint(
+    app: &App,
+    turn: u64,
+    hardware: &Hardware,
+    model: &Installed,
+    prompt: &str,
+    send: &(impl Fn(Event) + Sync),
+) -> Result<()> {
+    let progress = |step, total| {
+        send(Event::Painting {
+            model: model.name.clone(),
+            step,
+            total,
+        });
+    };
+    progress(0, 1);
+    let painter = app.painter.lock().await;
+    // Both kinds of model at once would be too much for many PCs.
+    app.engine.unload(None).await;
+    let picture = painter
+        .paint(
+            hardware,
+            &app.library,
+            model,
+            prompt,
+            || app.engine.is_stopped(turn),
+            progress,
+        )
+        .await?;
+    if let Some(picture) = picture {
+        send(Event::Picture { picture });
+    }
+    send(Event::Done { truncated: false });
+    Ok(())
+}
+
+#[tauri::command]
+fn stop_reply(app: State<App>) {
+    app.engine.stop_reply()
+}
+
+#[tauri::command]
+fn preview_artifact(app: State<App>, html: String) -> String {
+    let mut slot = app.artifact.lock().unwrap();
+    *slot = (slot.0 + 1, html);
+    if cfg!(windows) {
+        format!("http://artifact.localhost/{}", slot.0)
+    } else {
+        format!("artifact://localhost/{}", slot.0)
+    }
+}
+
+/// Saves to the Downloads folder without overwriting anything. Returns the name used.
+#[tauri::command(async)]
+fn save_artifact(handle: tauri::AppHandle, name: String, content: String) -> Result<String> {
+    store::save_new(&downloads(&handle)?, &name, content.as_bytes())
+}
+
+#[tauri::command(async)]
+fn save_picture(
+    handle: tauri::AppHandle,
+    app: State<App>,
+    file: String,
+    name: String,
+) -> Result<String> {
+    let picture = images::picture_path(&app.pictures(), &file)
+        .and_then(|path| std::fs::read(path).ok())
+        .ok_or("This picture is no longer on this PC.")?;
+    store::save_new(&downloads(&handle)?, &format!("{name}.png"), &picture)
+}
+
+fn downloads(handle: &tauri::AppHandle) -> Result<PathBuf> {
+    handle
+        .path()
+        .download_dir()
+        .map_err(|_| "Couldn't find your Downloads folder.".into())
+}
+
+/// AI-made pages run here: scripts work, but there is no network, storage or access to the app.
+const ARTIFACT_POLICY: &str =
+    "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; \
+    style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:";
+
+#[tauri::command(async)]
+fn connect_status(app: State<App>) -> tasks::Status {
+    app.tasks.status()
+}
+
+#[tauri::command(async)]
+fn set_connect(handle: tauri::AppHandle, enabled: bool) -> Result<()> {
+    tasks::set_enabled(&handle, enabled)
+}
+
+#[tauri::command(async)]
+fn stop_job(app: State<App>) {
+    app.tasks.stop_job()
+}
+
+fn serve_artifact(app: &tauri::AppHandle) -> tauri::http::Response<Vec<u8>> {
+    let page = app.state::<App>().artifact.lock().unwrap().1.clone();
+    tauri::http::Response::builder()
+        .header("Content-Type", "text/html; charset=utf-8")
+        .header("Content-Security-Policy", ARTIFACT_POLICY)
+        .header("Cache-Control", "no-store")
+        .body(page.into_bytes())
+        .expect("valid response")
+}
+
+fn serve_picture(app: &tauri::AppHandle, path: &str) -> tauri::http::Response<Vec<u8>> {
+    let picture =
+        images::picture_path(&app.state::<App>().pictures(), path.trim_start_matches('/'))
+            .and_then(|path| std::fs::read(path).ok());
+    tauri::http::Response::builder()
+        .status(if picture.is_some() { 200 } else { 404 })
+        .header("Content-Type", "image/png")
+        .header("X-Content-Type-Options", "nosniff")
+        .body(picture.unwrap_or_default())
+        .expect("valid response")
+}
+
+/// Runs as the go-between for a coding app instead of opening a window.
+pub fn connect() {
+    let context: tauri::Context = tauri::generate_context!();
+    if let Some(folder) = dirs::data_local_dir() {
+        mcp::run(folder.join(&context.config().identifier));
+    }
+}
+
+pub fn run() {
+    tauri::Builder::default()
+        // A second copy would load a second model. Bring the first one forward instead.
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        }))
+        .plugin(tauri_plugin_opener::init())
+        .register_uri_scheme_protocol("artifact", |context, _| {
+            serve_artifact(context.app_handle())
+        })
+        .register_uri_scheme_protocol("picture", |context, request| {
+            serve_picture(context.app_handle(), request.uri().path())
+        })
+        .setup(|app| {
+            let data = app.path().app_local_data_dir()?;
+            std::fs::create_dir_all(&data)?;
+            let runtime = app.path().resource_dir()?.join("runtime");
+            let http = reqwest::Client::builder()
+                .user_agent(concat!("runbn/", env!("CARGO_PKG_VERSION")))
+                .connect_timeout(std::time::Duration::from_secs(15))
+                .build()?;
+            let handle = app.handle().clone();
+            let listener = Arc::new(move |progress: Progress| {
+                let _ = handle.emit("download", progress);
+            });
+            let mut models = catalog::read_cache(&data.join("catalog.json")).unwrap_or_default();
+            models.extend(images::models());
+            images::clear_leftovers(&data.join("pictures"));
+            app.manage(App {
+                painter: tokio::sync::Mutex::new(Painter {
+                    binary: runtime.join(platform::IMAGE_BINARY),
+                    log: data.join("image-engine.log"),
+                    folder: data.join("pictures"),
+                }),
+                library: Library::new(data.join("models"), http.clone(), listener),
+                engine: Engine::new(runtime, data.join("engine.log")),
+                artifact: Mutex::default(),
+                tasks: Default::default(),
+                models: Mutex::new(models),
+                data,
+                http,
+            });
+            tasks::restore(app.handle());
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            detect_hardware,
+            list_models,
+            install_model,
+            pause_download,
+            resume_download,
+            cancel_download,
+            list_installed,
+            list_downloads,
+            delete_model,
+            list_conversations,
+            load_conversation,
+            save_conversation,
+            delete_conversation,
+            send_message,
+            stop_reply,
+            preview_artifact,
+            save_artifact,
+            save_picture,
+            connect_status,
+            set_connect,
+            stop_job
+        ])
+        .build(tauri::generate_context!())
+        .expect("runbn failed to start")
+        .run(|app, event| {
+            if let RunEvent::Exit = event {
+                // Don't hold the window open if a model is still loading. Windows ends the
+                // engine with us in any case (see `ChildGuard`).
+                let app = app.state::<App>();
+                tauri::async_runtime::block_on(async {
+                    let limit = std::time::Duration::from_secs(1);
+                    let _ = tokio::time::timeout(limit, app.engine.unload(None)).await;
+                });
+            }
+        });
+}
