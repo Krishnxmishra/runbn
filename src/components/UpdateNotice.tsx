@@ -5,7 +5,7 @@ import { useApp } from "../state";
 import { Button } from "./ui";
 
 /** Shown once after an update. Change it for every release. */
-const NEWS = "New: add files to a chat with the paperclip, and ask for Word, PDF or Excel files.";
+const NEWS = "Fixed: short messages such as “solve” or “translate” now work with files you add.";
 const TWELVE_HOURS = 12 * 60 * 60 * 1000;
 
 /** At the bottom of the sidebar: the version in use, and an update when a newer one is out. */

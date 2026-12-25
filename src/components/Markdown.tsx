@@ -7,7 +7,7 @@ import rehypeHighlight from "rehype-highlight";
 import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
-import { asArtifact, widenDocuments, type Artifact } from "../lib/artifacts";
+import { asArtifact, widenDocuments, withoutFileMarks, type Artifact } from "../lib/artifacts";
 import { normaliseMath } from "../lib/math";
 import { useApp } from "../state";
 import { RunningBunny } from "./Logo";
@@ -124,7 +124,7 @@ const components: Components = {
 };
 
 export const Markdown = memo(function Markdown({ text, live = false }: { text: string; live?: boolean }) {
-  const source = useMemo(() => ({ text: widenDocuments(normaliseMath(text)), live }), [text, live]);
+  const source = useMemo(() => ({ text: widenDocuments(normaliseMath(withoutFileMarks(text))), live }), [text, live]);
   return (
     <Source.Provider value={source}>
       <div className="prose selectable">

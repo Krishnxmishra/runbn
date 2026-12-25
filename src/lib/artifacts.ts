@@ -52,6 +52,12 @@ export function widenDocuments(text: string): string {
   return lines.join("\n");
 }
 
+/** Files are handed to models between <file> marks, which they sometimes copy into the answer. */
+export function withoutFileMarks(text: string): string {
+  if (!/<\/?file\b/.test(text)) return text;
+  return text.replace(/\n?<\/file>\s*```\s*$/, "").replace(/^<\/?file(\s+name="[^"\n]*")?>[ \t]*\n?/gm, "");
+}
+
 function titleOf(source: string) {
   const title = source.match(/<title[^>]*>([^<]{1,80})<\/title>/i)?.[1].trim();
   return title || undefined;

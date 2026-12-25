@@ -435,6 +435,36 @@ fn start_again(crash: &str) -> bool {
         .is_ok()
 }
 
+/// A browser process left behind by the last runbn keeps a new window from opening. It gets a
+/// moment to finish, then it is closed, which can take a few more seconds. Must run after the check for a second copy of runbn,
+/// so that these can't belong to one that is open.
+fn close_leftover_browser(identifier: &str) {
+    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+    let folder = format!("\\{identifier}\\EBWebView").to_lowercase();
+    let mut system = System::new();
+    for attempt in 0..300 {
+        let details = ProcessRefreshKind::nothing().with_cmd(UpdateKind::OnlyIfNotSet);
+        system.refresh_processes_specifics(ProcessesToUpdate::All, true, details);
+        let left = system.processes().values().filter(|process| {
+            process.name().eq_ignore_ascii_case("msedgewebview2.exe")
+                && process
+                    .cmd()
+                    .iter()
+                    .any(|part| part.to_string_lossy().to_lowercase().contains(&folder))
+        });
+        let left: Vec<_> = left.collect();
+        if left.is_empty() {
+            return;
+        }
+        if attempt == 20 {
+            for process in left {
+                process.kill();
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
 /// Keeps the reason for the last crash in the data folder, since there is no window to show it.
 fn log_crashes(identifier: &str) {
     let Some(folder) = dirs::data_local_dir().map(|d| d.join(identifier)) else {
@@ -475,6 +505,15 @@ pub fn run() {
                 let _ = window.set_focus();
             }
         }))
+        // Plugins start in this order, and before the window is made.
+        .plugin(
+            tauri::plugin::Builder::<tauri::Wry>::new("leftovers")
+                .setup(|app, _| {
+                    close_leftover_browser(&app.config().identifier);
+                    Ok(())
+                })
+                .build(),
+        )
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .register_uri_scheme_protocol("artifact", |context, request| {

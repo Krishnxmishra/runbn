@@ -333,7 +333,7 @@ impl Engine {
         }
         emit(Event::Ready);
 
-        let mut history: Vec<Value> = messages
+        let history: Vec<Value> = messages
             .iter()
             .map(|m| {
                 // A reply stopped before its first word. Templates reject empty turns.
@@ -356,12 +356,15 @@ impl Engine {
 
         // What the model looked up during this reply, and what it was told.
         let mut lookups: Vec<Value> = Vec::new();
-        let mut tools = briefing.can_use_tools;
+        // With a file to work on, models reach for tools that have nothing to do with it.
+        let mut tools = briefing.can_use_tools && messages.iter().all(|m| m.files.is_empty());
         let mut searches = 0;
         // The rest is for the instructions, the conversation and the answer.
         let mut room = (context.saturating_sub(1700) as f64 * 0.6) as usize;
         let mut reading = files::prepare(&messages, room);
         let has_files = !reading.system.is_empty();
+        // How many of the oldest messages no longer fit.
+        let mut forgotten = 0;
         let mut told = false;
         let reminder = documents::reminder(&messages).unwrap_or("");
         // Thoughts come first and don't fit the format.
@@ -374,10 +377,16 @@ impl Engine {
             }
             let system = format!("{}{}", briefing.system, reading.system);
             let mut conversation = vec![json!({ "role": "system", "content": system })];
-            conversation.extend(history.iter().cloned());
-            if let Some(last) = conversation.last_mut() {
-                let question = last["content"].as_str().unwrap_or("");
-                last["content"] = json!(format!("{}{question}{reminder}", reading.excerpts));
+            let last = history.len() - 1;
+            for (i, turn) in history.iter().enumerate().skip(forgotten) {
+                let text = turn["content"].as_str().unwrap_or("");
+                // Files outlive the message they came with when that is forgotten.
+                let from = if i == forgotten { 0 } else { i };
+                let mut content = reading.beside(&messages[from..=i], text, i == last);
+                if i == last {
+                    content.push_str(reminder);
+                }
+                conversation.push(json!({ "role": turn["role"], "content": content }));
             }
             conversation.extend(lookups.iter().cloned());
             let mut body = json!({ "messages": conversation, "stream": true });
@@ -416,17 +425,17 @@ impl Engine {
                 let error = response.text().await.unwrap_or_default();
                 if error.contains("exceed_context_size") {
                     // Too long for the model's memory: forget the oldest exchange and try again.
-                    if history.len() <= 2 && has_files && room > 400 {
+                    if history.len() - forgotten <= 2 && has_files && room > 400 {
                         room /= 2;
                         reading = files::prepare(&messages, room);
                         continue;
                     }
-                    if history.len() <= 2 {
+                    if history.len() - forgotten <= 2 {
                         return Err(
                             "That message is too long for this model. Try a shorter one.".into(),
                         );
                     }
-                    history.drain(..2);
+                    forgotten += 2;
                 } else if grammar.take().is_some() {
                     // Some chat formats can't be combined with one. The request itself remains.
                 } else if tools {
@@ -444,6 +453,7 @@ impl Engine {
 
             let mut stream = response.bytes_stream();
             let mut lines = Lines::default();
+            let mut opening = Opening::default();
             let mut truncated = false;
             let mut calls: Vec<ToolCall> = Vec::new();
             loop {
@@ -480,7 +490,13 @@ impl Engine {
                         emit(Event::Thinking { text });
                     }
                     if let Some(text) = text("content") {
-                        emit(Event::Text { text });
+                        let (thinking, text) = opening.push(&text);
+                        if !thinking.is_empty() {
+                            emit(Event::Thinking { text: thinking });
+                        }
+                        if !text.is_empty() {
+                            emit(Event::Text { text });
+                        }
                     }
                     collect_calls(&mut calls, &choice["delta"]["tool_calls"]);
                     truncated |= choice["finish_reason"] == "length";
@@ -488,6 +504,10 @@ impl Engine {
                 if stopped() {
                     break;
                 }
+            }
+            let rest = opening.finish();
+            if !rest.is_empty() {
+                emit(Event::Text { text: rest });
             }
             if stopped() || calls.is_empty() || searches >= MAX_SEARCHES {
                 emit(Event::Done { truncated });
@@ -519,6 +539,52 @@ impl Engine {
                 lookups.push(json!({ "role": "tool", "tool_call_id": call.id, "content": result }));
             }
         }
+    }
+}
+
+/// Some models write their thoughts, or an empty place for them, at the start of the answer.
+/// This tells the two apart while the words arrive.
+#[derive(Default)]
+struct Opening {
+    held: String,
+    done: bool,
+}
+
+impl Opening {
+    /// Returns thoughts and answer.
+    fn push(&mut self, text: &str) -> (String, String) {
+        if self.done {
+            return (String::new(), text.into());
+        }
+        self.held.push_str(text);
+        let start = self.held.trim_start();
+        if let Some(thoughts) = start.strip_prefix("<think>") {
+            let Some((thoughts, answer)) = thoughts.split_once("</think>") else {
+                return Default::default();
+            };
+            let answer = answer.trim_start().to_string();
+            let thoughts = thoughts.trim().to_string();
+            // Blank lines may still follow.
+            self.done = !answer.is_empty();
+            self.held.clear();
+            return (thoughts, answer);
+        }
+        if "<think>".starts_with(start) {
+            return Default::default();
+        }
+        self.done = true;
+        let answer = start.to_string();
+        self.held.clear();
+        (String::new(), answer)
+    }
+
+    /// Whatever was held back when the reply ended.
+    fn finish(&mut self) -> String {
+        let held = std::mem::take(&mut self.held);
+        held.trim_start()
+            .trim_start_matches("<think>")
+            .trim_start()
+            .to_string()
     }
 }
 
@@ -596,6 +662,33 @@ mod tests {
         let text = "data: héllo\ndata: x\n".as_bytes();
         assert!(lines.push(&text[..8]).is_empty());
         assert_eq!(lines.push(&text[8..]), ["data: héllo", "data: x"]);
+    }
+
+    #[test]
+    fn thoughts_at_the_start_are_told_apart() {
+        let read = |parts: &[&str]| {
+            let mut opening = Opening::default();
+            let (mut thoughts, mut answer) = (String::new(), String::new());
+            for part in parts {
+                let (t, a) = opening.push(part);
+                thoughts.push_str(&t);
+                answer.push_str(&a);
+            }
+            answer.push_str(&opening.finish());
+            (thoughts, answer)
+        };
+        let pair = |t: &str, a: &str| (t.to_string(), a.to_string());
+        assert_eq!(
+            read(&["<th", "ink>\n\n</thi", "nk>", "\n\n", "Hi", " you"]),
+            pair("", "Hi you")
+        );
+        assert_eq!(read(&["<think>Hmm</think>Yes"]), pair("Hmm", "Yes"));
+        assert_eq!(
+            read(&["Hi", " <think> is a tag"]),
+            pair("", "Hi <think> is a tag")
+        );
+        assert_eq!(read(&["<", "b>"]), pair("", "<b>"));
+        assert_eq!(read(&["<think>cut off"]), pair("", "cut off"));
     }
 
     #[test]
