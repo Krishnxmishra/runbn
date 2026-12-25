@@ -12,7 +12,7 @@ Works on 64-bit Windows 10 and 11. See the [documentation](https://krishnxmishra
 
 **Pictures too.** Install an image model such as Z-Image Turbo or FLUX.2 Klein, then ask for a picture in any chat. runbn switches to the image model by itself. This needs about 16 GB of memory, and a picture takes a minute or two on integrated graphics.
 
-> **Windows may show “Windows protected your PC”.** Releases aren't code-signed, because certificates cost money and this is a hobby project. Choose *More info*, then *Run anyway*. Each release includes a SHA-256 checksum.
+> **Windows may show “Windows protected your PC”.** runbn is new and open source, so Windows doesn't recognize it yet. Choose *More info*, then *Run anyway*. Each release includes a SHA-256 checksum.
 
 ## Use your local models from coding apps
 
@@ -24,12 +24,13 @@ A local model works through the file in the background and writes the results to
 
 ## Privacy
 
-Chats, pictures, settings and models are stored in `%LOCALAPPDATA%\app.runbn.desktop`. There is no telemetry and there are no accounts. runbn uses the internet for two things:
+Chats, pictures, settings and models are stored in `%LOCALAPPDATA%\app.runbn.desktop`. There is no telemetry and there are no accounts. runbn uses the internet for three things:
 
 | When | What it contacts |
 | --- | --- |
 | Loading the list of models (cached for 12 hours) | `huggingface.co` |
 | Downloading a model you chose | `huggingface.co` and its download servers |
+| Checking for a new version of runbn, and downloading it if you click Update | `github.com` and its download servers |
 
 Hugging Face can see your IP address and which files you download. Installed models work offline. Two parts of Windows can also go online: the installer fetches Microsoft's WebView2 if your PC doesn't have it, and links you click open in your browser.
 
@@ -50,4 +51,4 @@ The installer appears in `src-tauri/target/release/bundle/nsis/`. See [docs/RELE
 
 runbn is a friendly face on [llama.cpp](https://github.com/ggml-org/llama.cpp) and [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) (both MIT), built with [Tauri](https://tauri.app). Models come from [Hugging Face](https://huggingface.co) and have their own licenses, linked from each model's details.
 
-[MIT License](LICENSE)
+Made by Krishna Mishra, founder of Newel. [MIT License](LICENSE)

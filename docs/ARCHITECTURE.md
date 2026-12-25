@@ -27,6 +27,8 @@ A picture request reaches the image model in one of three ways: the wording is p
 
 **Connecting other apps.** Coding apps start `runbn.exe mcp`, which speaks MCP over stdin and stdout and passes each call to the open app on `127.0.0.1`, using a random port and key from `connect.json`. There is only one engine, so chats and jobs share it, and jobs wait while the user is chatting or a picture is being made. Jobs read `.csv`, `.tsv`, `.jsonl` and `.txt` files and always write a new file. Labels are enforced with a grammar. A job doesn't resume if runbn is closed, but finished rows are kept.
 
+**Updates.** At launch and every 12 hours, runbn reads `latest.json` from the newest GitHub release. Nothing is installed until the user clicks. Updates must be signed with the key that matches `plugins.updater.pubkey`, so taking over the GitHub account isn't enough to push one.
+
 **Which models are listed.** Anyone can upload to Hugging Face, so runbn reads from a short list of publishers and shows only models made by known organisations. It leaves out models that aren't for text chat, need a sign-in, or use an architecture the bundled engine can't load. The lists are at the top of `catalog.rs`.
 
 **Compatibility.** Memory is estimated as model file + conversation cache + working buffers, compared with what the PC can spare after Windows takes its share. Speed is memory bandwidth divided by the bytes read per word, using typical bandwidth for processors, integrated graphics and graphics cards. These are approximations, and the interface says so.
@@ -46,7 +48,6 @@ A picture request reaches the image model in one of three ways: the wording is p
 - The smallest chat models only hand over picture requests written in English.
 - Speed is estimated from typical hardware, not measured on the PC.
 - Releases are unsigned, so Windows SmartScreen shows a warning.
-- There is no automatic update.
 
 ## Adding macOS
 

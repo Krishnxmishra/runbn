@@ -1,7 +1,7 @@
 {
   "name": "runbn",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "license": "MIT",
   "scripts": {
@@ -13,7 +13,8 @@
     "test": "cargo test --manifest-path src-tauri/Cargo.toml --lib",
     "tauri": "tauri",
     "app": "npm run runtime && tauri dev",
-    "package": "npm run runtime && tauri build"
+    "package": "npm run runtime && tauri build",
+    "release": "npm run runtime && tauri build --config src-tauri/release.conf.json && node scripts/release-files.mjs"
   },
   "dependencies": {
     "@fontsource-variable/figtree": "^5.3.1",

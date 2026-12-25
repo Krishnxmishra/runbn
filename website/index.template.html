@@ -47,11 +47,34 @@
         </div>
         <div>
           <h2>Private and local</h2>
-          <p>The AI runs on your own processor and graphics card. Your chats are saved on your PC and nowhere else.</p>
+          <p>The AI runs on your own processor and graphics card. Your chats are saved on your PC, not on a server.</p>
         </div>
         <div>
           <h2>No technical knowledge required</h2>
           <p>No terminal, no settings to work out, no account. If you can install an app, you can use this.</p>
+        </div>
+      </section>
+
+      <section class="intern wrap" id="claude-code">
+        <div class="copy">
+          <h2>Give Claude Code a free intern.</h2>
+          <p>Hand the boring jobs to a model on your own PC. It works through the list in the background while you keep coding, and uses far less of your Claude usage.</p>
+          <p>It's one switch in runbn, with nothing to host. It's made for Cursor, VS Code and other apps that support MCP too.</p>
+          <p class="fine">It's off until you turn it on. A connected app can see the answers it asks for, and so can that app's AI provider.</p>
+          <p><a href="docs.html#connect">How to connect it</a></p>
+        </div>
+        <div class="job">
+          <p class="ask">Use runbn to label every row in reviews.csv as bug, praise or question.</p>
+          <table>
+            <thead><tr><th scope="col">reviews.csv</th><th scope="col">runbn's answer</th></tr></thead>
+            <tbody>
+              <tr><td>The app crashes every time I press save</td><td>bug</td></tr>
+              <tr><td>This saved me hours of work</td><td>praise</td></tr>
+              <tr><td>Can I use this offline?</td><td>question</td></tr>
+              <tr><td>Notifications arrive twice</td><td>bug</td></tr>
+              <tr><td>Is there a student discount?</td><td>question</td></tr>
+            </tbody>
+          </table>
         </div>
       </section>
 
@@ -72,13 +95,13 @@
           <li><svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4.1 12 6"></path><path d="m5.1 8-2.9-.8"></path><path d="m6 12-1.9 2"></path><path d="M7.2 2.2 8 5.1"></path><path d="M9.037 9.69a.498.498 0 0 1 .653-.653l11 4.5a.5.5 0 0 1-.074.949l-4.349 1.041a1 1 0 0 0-.74.739l-1.04 4.35a.5.5 0 0 1-.95.074z"></path></svg><h3>Click Install</h3><p>The model downloads and sets itself up. You can pause and carry on later.</p></li>
           <li><svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719"></path></svg><h3>Start chatting</h3><p>Ask your first question. From here on, it works without internet.</p></li>
         </ol>
-        <p class="note"><strong>Windows may show a blue “protected your PC” box.</strong> runbn is a free hobby project without a paid signing certificate, so Windows doesn't recognise it yet. Choose “More info”, then “Run anyway”. The code is <a href="{{REPO}}">open for anyone to check</a>.</p>
+        <p class="note"><strong>Windows may show a blue “protected your PC” box.</strong> runbn is new and open source, so Windows doesn't recognize it yet. Choose “More info”, then “Run anyway”. The code is <a href="{{REPO}}">open for anyone to check</a>.</p>
       </section>
 
       <section class="privacy wrap" id="privacy">
         <div class="copy">
           <h2>What stays, and what goes online</h2>
-          <p>Local means the model file sits on your drive and your own hardware does the thinking. Your messages have no reason to go anywhere, so they don't.</p>
+          <p>Local means the model file sits on your drive and your own hardware does the thinking. Your messages have no reason to go anywhere, so they don't, unless you connect another app.</p>
         </div>
         <table>
           <tbody>
@@ -86,6 +109,8 @@
             <tr><th scope="row">Your hardware details</th><td>Stay on your PC</td></tr>
             <tr><th scope="row">Browsing models</th><td class="net">Fetches the public list from Hugging Face</td></tr>
             <tr><th scope="row">Installing a model</th><td class="net">Downloads the file from Hugging Face</td></tr>
+            <tr><th scope="row">Updating runbn</th><td class="net">Asks GitHub if there's a new version</td></tr>
+            <tr><th scope="row">Apps you connect</th><td class="net">See the answers they ask for, if you turn this on</td></tr>
             <tr><th scope="row">Accounts, ads, tracking</th><td>There are none</td></tr>
           </tbody>
         </table>

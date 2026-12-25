@@ -21,6 +21,7 @@
         <a href="#connect">Connect coding apps</a>
         <a href="#data">Your data</a>
         <a href="#help">Fix a problem</a>
+        <a href="#versions">Version history</a>
       </nav>
       <article>
         <h1>Documentation</h1>
@@ -29,7 +30,7 @@
 <h2>Get started</h2>
 <ol>
   <li><a href="{{DOWNLOAD}}">Download the installer</a> and open it.</li>
-  <li>If Windows shows a blue “protected your PC” box, choose <strong>More info</strong>, then <strong>Run anyway</strong>. runbn is a free project without a paid signing certificate, so Windows doesn't recognise it.</li>
+  <li>If Windows shows a blue “protected your PC” box, choose <strong>More info</strong>, then <strong>Run anyway</strong>. runbn is new and open source, so Windows doesn't recognize it yet.</li>
   <li>runbn checks your PC and suggests a model. Click <strong>Install</strong>.</li>
   <li>When the download finishes, type your first message.</li>
 </ol>
@@ -55,6 +56,7 @@
   </tbody>
 </table>
 <p>These are estimates based on your hardware. As a rule, bigger models give better answers and smaller ones reply faster. You can also ask any installed model, “Which model is good for coding?”</p>
+<p>runbn also checks your free disk space. If a model doesn't fit, it tells you how much to free up.</p>
 <p>Switch models from the menu under the message box. To delete one and free up space, open <strong>My models</strong>. Your chats stay.</p>
 </section>
 
@@ -129,7 +131,7 @@
 <p>Everything is kept on your PC in this folder. Paste it into the File Explorer address bar to open it:</p>
 <pre>%LOCALAPPDATA%\app.runbn.desktop</pre>
 <p>Chats, pictures and models are inside. Deleting a chat also deletes its pictures. There are no accounts and no tracking.</p>
-<p>runbn contacts Hugging Face to load the model list and download models. Hugging Face can see your IP address and what you download, but not your chats.</p>
+<p>runbn contacts Hugging Face to load the model list and download models. Hugging Face can see your IP address and what you download, but not your chats. It also asks GitHub whether there's a new version of runbn.</p>
 <p>To remove runbn, open Windows <strong>Settings</strong>, then <strong>Apps</strong>. If any models are left afterwards, delete the folder above.</p>
 </section>
 
@@ -146,9 +148,26 @@
 <h3>My coding app can't find runbn</h3>
 <p>Make sure runbn is open and <strong>Connect apps</strong> is on, then restart the coding app. If you moved or reinstalled runbn somewhere else, copy the setup message again.</p>
 <h3>How do I update?</h3>
-<p>Download the latest installer and run it. runbn doesn't update itself yet. Your chats and models stay.</p>
+<p>When a new version is out, runbn shows it in the sidebar. Click <strong>Update and restart</strong>. Your chats and models stay. If you have version 0.1.0, <a href="{{DOWNLOAD}}">download the installer</a> once to get this.</p>
 <h3>Something else</h3>
 <p><a href="{{REPO}}/issues">Report it on GitHub</a> and say what you clicked and what you saw. Issues are public, so leave out anything private.</p>
+</section>
+
+<section id="versions">
+<h2>Version history</h2>
+<p>The version you have is listed in Windows <strong>Settings</strong>, under <strong>Apps</strong>. Every installer is on the <a href="{{REPO}}/releases">releases page</a>.</p>
+<h3>0.1.1 <span class="fine">25 December 2026</span></h3>
+<ul>
+  <li>runbn can update itself.</li>
+</ul>
+<h3>0.1.0 <span class="fine">25 December 2026</span></h3>
+<ul>
+  <li>The first release.</li>
+  <li>Find, install and chat with models matched to your PC.</li>
+  <li>Make pictures with an image model.</li>
+  <li>Open drawings, pages and small games beside the chat.</li>
+  <li>Connect coding apps to your local models.</li>
+</ul>
 </section>
       </article>
     </main>

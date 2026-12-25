@@ -9,6 +9,7 @@ mod models;
 mod platform;
 mod store;
 mod tasks;
+mod updates;
 
 use assistant::Briefing;
 use catalog::{Catalog, Model};
@@ -340,6 +341,20 @@ fn serve_picture(app: &tauri::AppHandle, path: &str) -> tauri::http::Response<Ve
         .expect("valid response")
 }
 
+/// Keeps the reason for the last crash in the data folder, since there is no window to show it.
+fn log_crashes(identifier: &str) {
+    let Some(folder) = dirs::data_local_dir().map(|d| d.join(identifier)) else {
+        return;
+    };
+    let usual = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |crash| {
+        let text = format!("runbn {}\n{crash}\n", env!("CARGO_PKG_VERSION"));
+        let _ = std::fs::create_dir_all(&folder);
+        let _ = std::fs::write(folder.join("crash.log"), text);
+        usual(crash);
+    }));
+}
+
 /// Runs as the go-between for a coding app instead of opening a window.
 pub fn connect() {
     let context: tauri::Context = tauri::generate_context!();
@@ -349,6 +364,8 @@ pub fn connect() {
 }
 
 pub fn run() {
+    let context = tauri::generate_context!();
+    log_crashes(&context.config().identifier);
     tauri::Builder::default()
         // A second copy would load a second model. Bring the first one forward instead.
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
@@ -358,6 +375,7 @@ pub fn run() {
             }
         }))
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .register_uri_scheme_protocol("artifact", |context, _| {
             serve_artifact(context.app_handle())
         })
@@ -417,9 +435,11 @@ pub fn run() {
             save_picture,
             connect_status,
             set_connect,
-            stop_job
+            stop_job,
+            updates::check_update,
+            updates::install_update
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("runbn failed to start")
         .run(|app, event| {
             if let RunEvent::Exit = event {

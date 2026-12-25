@@ -4,6 +4,7 @@ import { graphics, memory } from "../lib/format";
 import { useApp } from "../state";
 import { Confirm } from "./Confirm";
 import { Bunny, Wordmark } from "./Logo";
+import { UpdateNotice } from "./UpdateNotice";
 
 function NavItem({ active, onClick, icon, children }: { active: boolean; onClick: () => void; icon: ReactNode; children: ReactNode }) {
   return (
@@ -81,6 +82,8 @@ export function Sidebar() {
           })}
         </ul>
       </div>
+
+      <UpdateNotice />
 
       {hardware && (
         <div className="border-t border-line/70 px-6 py-4 text-sm text-muted">

@@ -154,6 +154,13 @@ export const api = {
     events.onmessage = onEvent;
     return invoke<void>("send_message", { modelId, messages, think, events });
   },
+  /** The newer version, if there is one. */
+  checkUpdate: () => invoke<string | null>("check_update"),
+  installUpdate(onProgress: (share: number) => void) {
+    const progress = new Channel<number>();
+    progress.onmessage = onProgress;
+    return invoke<void>("install_update", { progress });
+  },
   connectStatus: () => invoke<ConnectStatus>("connect_status"),
   setConnect: (enabled: boolean) => invoke<void>("set_connect", { enabled }),
   stopJob: () => invoke<void>("stop_job"),

@@ -8,7 +8,7 @@ import { RatingLabel } from "./ui";
 
 /** Install cards for models the AI recommended. */
 export function Mentioned({ text, current }: { text: string; current?: string }) {
-  const { catalog, downloads } = useApp();
+  const { catalog, downloads, installed } = useApp();
   const models = useMemo(() => mentioned(text, catalog?.models ?? [], current).slice(0, 3), [text, catalog, current]);
   if (!models.length) return null;
   return (
@@ -25,6 +25,9 @@ export function Mentioned({ text, current }: { text: string; current?: string })
             </div>
             {!downloads[model.id] && <InstallButton model={model} />}
           </div>
+          {!model.fit.enoughDisk && !downloads[model.id] && !installed?.some((m) => m.id === model.id) && (
+            <p className="mt-2 text-sm text-warn">Free up {size(model.size + 1e9)} on this drive to install it.</p>
+          )}
           {downloads[model.id] && <Runner download={downloads[model.id]} />}
         </li>
       ))}

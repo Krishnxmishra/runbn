@@ -50,7 +50,7 @@ export function Welcome({ onDone }: { onDone: () => void }) {
         </div>
         <h1 className="mt-8 text-3xl font-bold tracking-tight">{ready ? "Your PC is ready for AI" : "Checking your PC"}</h1>
         <p className="mt-2 max-w-[56ch] text-muted">
-          Chats stay on this computer. runbn only goes online to fetch the model list and download the models you choose.
+          Chats stay on this computer. runbn only goes online for the model list, the models you choose and its own updates.
         </p>
 
         <dl className="mt-7 grid min-h-[7.25rem] grid-cols-2 gap-x-8 gap-y-5">

@@ -67,6 +67,8 @@ function useAppState() {
             if (fresh && !makesPictures(fresh)) setModelId((current) => current || fresh.id);
           })
           .catch(fail);
+        // There is less room on the drive now, so work out again what fits.
+        void loadCatalog();
       }
     });
     const unlistenChat = api.onChat((id) => {
@@ -142,8 +144,9 @@ function useAppState() {
     async (id: string) => {
       await api.deleteModel(id).catch(fail);
       setInstalled(await api.installed());
+      void loadCatalog();
     },
-    [fail],
+    [fail, loadCatalog],
   );
 
   const openChat = useCallback(

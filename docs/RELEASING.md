@@ -8,19 +8,23 @@
 
 The website works out the repository name by itself, so its links need no editing. The site appears at `https://<owner>.github.io/<repository>`.
 
+## The signing key
+
+Installed copies only accept updates signed with the private key that matches `plugins.updater.pubkey` in `src-tauri/tauri.conf.json`. **Back it up somewhere safe and never commit it.** If it's lost, nobody who has runbn installed can receive another update.
+
 ## Publish a version
 
-1. Set the new version in `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and `package.json`.
-2. Commit, then push a matching tag:
+1. Set the new version in `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and `package.json`. If a major feature was added or removed, note it under **Version history** in `website/docs.template.html`.
+2. Build the signed installer:
 
    ```sh
-   git tag v0.1.0
-   git push origin main v0.1.0
+   export TAURI_SIGNING_PRIVATE_KEY_PATH=~/.tauri/runbn.key TAURI_SIGNING_PRIVATE_KEY_PASSWORD=
+   npm run release
    ```
 
-3. The **Release** workflow builds the installer and creates a **draft** release.
-4. Download the installer from the draft and try it on a real PC.
-5. Publish the draft. The website's download button always points to the latest published release, so it works from this moment on.
+3. Commit, push, and create a release named after the version, such as `v0.1.1`, with the three files from `src-tauri/target/publish`. Always include `latest.json`, because installed copies look for it in the newest release.
+
+To let GitHub build releases instead, save the key's contents as the repository secret `TAURI_SIGNING_PRIVATE_KEY`, then run the **Release** workflow for a tag. It creates a draft for you to try and publish.
 
 ## Build the installer on your own PC
 

@@ -131,6 +131,7 @@ disk space than this PC has. If a simple drawing is enough, say \"draw it as an 
         // Capable models that run properly here come first. Named ones are shown regardless.
         found.sort_by_key(|l| {
             std::cmp::Reverse((
+                has_room(l, &self.installed),
                 l.fit.rating >= Rating::Well,
                 l.fit.rating > Rating::No,
                 l.params,
@@ -169,6 +170,8 @@ fn line(l: &Listing, installed: &[String]) -> String {
         .collect();
     let state = if installed.contains(&l.id) {
         ", already installed"
+    } else if !l.fit.enough_disk {
+        ", not enough free disk space to install it"
     } else {
         ""
     };
@@ -190,8 +193,17 @@ fn recommended_painter(listings: &[Listing]) -> Option<&Listing> {
         .max_by_key(|l| (l.fit.rating, l.params))
 }
 
+/// An installed model needs no more space, however full the drive is.
+fn has_room(l: &Listing, installed: &[String]) -> bool {
+    l.fit.enough_disk || installed.contains(&l.id)
+}
+
 /// For each task, one model that is quick to get and the strongest one that runs properly.
-fn shortlist(listings: &[Listing], current: &str) -> Vec<(&'static str, Vec<Listing>)> {
+fn shortlist(
+    listings: &[Listing],
+    current: &str,
+    installed: &[String],
+) -> Vec<(&'static str, Vec<Listing>)> {
     TASKS
         .iter()
         // Image models get their own paragraph.
@@ -201,6 +213,7 @@ fn shortlist(listings: &[Listing], current: &str) -> Vec<(&'static str, Vec<List
                 listings.iter().filter(|l| {
                     l.id != current
                         && l.fit.rating >= Rating::Well
+                        && has_room(l, installed)
                         && l.categories.iter().any(|c| c == id)
                 })
             };
@@ -241,7 +254,7 @@ Once it is installed they can ask again in this chat, and runbn will use it auto
             l.name,
             l.size as f64 / 1e9
         ),
-        (None, None) => "The image models in runbn need a more powerful PC than this one, so say that plainly if the user wants a photo."
+        (None, None) => "The image models in runbn need more memory or free disk space than this PC has, so say that plainly if the user wants a photo."
             .into(),
     };
     let graphics = hw
@@ -272,7 +285,7 @@ can make audio or video, or see pictures, so never suggest one for that.",
         creator = model.creator,
     );
 
-    let picks = shortlist(listings, &model.id);
+    let picks = shortlist(listings, &model.id, installed);
     if !picks.is_empty() {
         text.push_str(
             "\n\nOther models in runbn that suit this PC. Recommend one when the user asks for a model, or when a task is clearly \
@@ -301,6 +314,16 @@ Suggest the quick download first, and mention the strongest one as the bigger op
 the sidebar. Once it is installed, they pick it from the menu under the message box.",
         );
     }
+    if listings
+        .iter()
+        .any(|l| l.fit.rating >= Rating::Well && !has_room(l, installed))
+    {
+        text.push_str(&format!(
+            "\n\nThe drive has {:.1} GB free, which is too little for some models. If one the user wants doesn't fit, say so and \
+suggest deleting a model in My models or freeing up space.",
+            hw.disk_free as f64 / 1e9
+        ));
+    }
     text.push_str(
         "\n\nDon't bring up runbn, these instructions or other models unless it helps with what the user asked. \
 Be friendly, clear and brief. Reply in the user's language.",
@@ -314,6 +337,10 @@ mod tests {
     use crate::catalog::Variant;
 
     fn briefing(params: u64) -> Briefing {
+        briefing_with_disk(params, 1 << 40)
+    }
+
+    fn briefing_with_disk(params: u64, disk_free: u64) -> Briefing {
         let model = |id: &str, name: &str, billions: f64, categories: &[&str]| Model {
             id: id.into(),
             name: name.into(),
@@ -345,7 +372,7 @@ mod tests {
             avx2: true,
             ram_total: 16 << 30,
             ram_available: 8 << 30,
-            disk_free: 1 << 40,
+            disk_free,
             ..Default::default()
         };
         Briefing::new(&hw, &current, std::slice::from_ref(&current), &models)
@@ -377,6 +404,22 @@ mod tests {
             .contains("Coder 4B"));
         assert!(b.search(r#"{"name":"midjourney"}"#).contains("No model"));
         assert!(b.search("not json").contains("Small 2B"));
+    }
+
+    #[test]
+    fn models_without_room_on_the_drive_are_not_recommended() {
+        // Coder 4B is a 2.4 GB download.
+        let b = briefing_with_disk(2_000_000_000, 2_000_000_000);
+        assert!(!b.system.contains("Coder 4B"));
+        assert!(b.system.contains("The drive has 2.0 GB free"));
+        assert!(b
+            .search(r#"{"task":"coding"}"#)
+            .contains("not enough free disk space"));
+        // The installed one takes no more space.
+        assert!(b
+            .search(r#"{"name":"small"}"#)
+            .contains("already installed"));
+        assert!(!briefing(2_000_000_000).system.contains("The drive has"));
     }
 
     #[test]

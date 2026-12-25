@@ -358,6 +358,53 @@ footer {
   color: var(--muted);
 }
 
+/* The hand-over: a request in, labelled rows out. */
+.intern {
+  display: grid;
+  grid-template-columns: 1fr 1.25fr;
+  align-items: center;
+  gap: clamp(2rem, 5vw, 4.5rem);
+  margin-top: var(--gap);
+}
+.job {
+  padding: clamp(1.1rem, 2.5vw, 1.75rem);
+  border: 1px solid var(--line-bright);
+  border-radius: 1.1rem;
+  background: var(--navy);
+}
+.job .ask {
+  width: fit-content;
+  max-width: 26rem;
+  margin: 0 0 1.25rem auto;
+  padding: 0.8rem 1.2rem;
+  border-radius: 1.3rem 1.3rem 0.4rem;
+  background: #1c1c1f;
+}
+.job :is(th, td) {
+  padding: 0.7rem 0;
+  color: #c0c0c6;
+}
+.job thead th {
+  color: var(--muted);
+  font-weight: 500;
+}
+.job :is(th, td):last-child {
+  padding-left: 1.25rem;
+  white-space: nowrap;
+}
+.job td:last-child {
+  color: var(--cyan);
+  font-weight: 600;
+}
+.job tr:last-child td {
+  border: 0;
+  padding-bottom: 0;
+}
+footer strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
 /* Documentation */
 .docs {
   display: grid;
@@ -447,6 +494,7 @@ footer {
     display: none;
   }
   .points,
+  .intern,
   .feature,
   .privacy {
     grid-template-columns: 1fr;
