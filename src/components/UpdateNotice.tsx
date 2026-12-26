@@ -5,7 +5,7 @@ import { useApp } from "../state";
 import { Button } from "./ui";
 
 /** Shown once after an update. Change it for every release. */
-const NEWS = "Fixed: short messages such as “solve” or “translate” now work with files you add.";
+const NEWS = "New: say “give me that as a PDF” and the file is saved to your Downloads folder.";
 const TWELVE_HOURS = 12 * 60 * 60 * 1000;
 
 /** At the bottom of the sidebar: the version in use, and an update when a newer one is out. */
