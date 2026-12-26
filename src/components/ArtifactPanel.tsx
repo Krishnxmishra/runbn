@@ -1,34 +1,11 @@
 import { Download, RotateCw, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
-import { baseName, pageFor, type Artifact } from "../lib/artifacts";
+import { pageFor } from "../lib/artifacts";
+import { formats } from "../lib/saving";
 import { useApp } from "../state";
 import { CopyButton } from "./Markdown";
 import { IconButton } from "./ui";
-
-// North America prints on Letter, everyone else on A4.
-const letter = /-(US|CA|MX|PH)$/.test(navigator.language);
-
-/** The ways to save something, by the name on the button. Each returns the file name it used. */
-function formats(artifact: Artifact): Record<string, () => Promise<string>> {
-  const name = baseName(artifact);
-  switch (artifact.kind) {
-    case "document":
-      return {
-        Word: async () => api.saveDocument(`${name}.docx`, await (await import("../lib/word")).wordFile(artifact.code, artifact.title, letter)),
-        PDF: async () => api.savePdf(name, await pageFor(artifact), letter),
-      };
-    case "table":
-      return {
-        Excel: async () => {
-          const { parseTable, toCells } = await import("../lib/table");
-          return api.saveWorkbook(name, toCells(parseTable(artifact.code)));
-        },
-      };
-    default:
-      return { Save: () => api.saveArtifact(`${name}.${artifact.kind === "picture" ? "svg" : "html"}`, artifact.code) };
-  }
-}
 
 /** Shows a picture, page or document the AI made, in a sandbox with no access to the app or the internet. */
 export function ArtifactPanel() {

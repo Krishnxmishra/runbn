@@ -4,7 +4,7 @@
 use crate::images::CHANGE;
 use crate::store::Message;
 use regex::Regex;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
 
 // ---------- Spotting requests ----------
@@ -25,6 +25,176 @@ static ABOUT: LazyLock<Regex> = LazyLock::new(|| {
 /// "Turn this into a PDF", "save it as a Word document".
 static INTO: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\b(as|into|in|to)\s+(an?|one)\s+(\S+\s+)?$").unwrap());
+
+/// "Convert this to pdf", "give me that in excel": the file is where it should end up.
+static DESTINATION: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\b(?:as|in|into|to)\s+(?:an?\s+)?(?:(excel|xlsx|csv|spreadsheet)|pdf|docx|word(?:\s+(?:file|doc|document|format))?\s*(?:$|[.,!?]|please\b|and\b))").unwrap()
+});
+
+/// Questions about files, unlike "explain volcanoes as a PDF".
+static HOW: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^\W*(what|why|when|where|who|which|is|are|does|do|did|don't|should)\b|\bhow (to|do|does|can|could|would|should)\b|^\W*how\b").unwrap()
+});
+
+/// The kind of file someone asked for by name.
+#[derive(Serialize, Clone, Copy, Debug, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Format {
+    Pdf,
+    Word,
+    Excel,
+}
+
+static FORMATS: LazyLock<[(Format, Regex); 3]> = LazyLock::new(|| {
+    [
+        (Format::Pdf, r"(?i)\bpdf\b"),
+        (
+            Format::Word,
+            r"(?i)\b(?:docx?|word (?:file|doc|document|format)|(?:as|in|into|to) word)\b",
+        ),
+        (Format::Excel, r"(?i)\b(?:excel|xlsx|spreadsheet)\b"),
+    ]
+    .map(|(format, pattern)| (format, Regex::new(pattern).unwrap()))
+});
+
+fn named(text: &str) -> Option<Format> {
+    let mut formats = FORMATS.iter();
+    formats
+        .find(|(_, name)| name.is_match(text))
+        .map(|(format, _)| *format)
+}
+
+/// Words that only say "hand me what you just wrote as a file". With any other word in it, a
+/// message asks for something new: "make it shorter, as a PDF".
+const HANDING_OVER: &str = " a an the it this that these those them me my i we us you your to in into as of for and with on \
+can could would will please pls plz ok okay now just also hey hi thanks thank so then \
+make create generate convert turn put save export send give get have download prepare produce provide share want need like let \
+pdf word docx doc excel xlsx spreadsheet file files document format version copy form \
+above answer response reply text message output last previous whole entire same again back directly here ";
+
+/// Verbs people mistype, and real words that only look like a typo of one.
+const VERBS: [&str; 4] = ["generate", "create", "convert", "download"];
+const NOT_TYPOS: [&str; 3] = ["concert", "covert", "crate"];
+
+/// "Generte it in a pfd" is as clear as the correct spelling.
+fn without_typos(text: &str) -> String {
+    static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[A-Za-z]+").unwrap());
+    WORD.replace_all(text, |found: &regex::Captures| {
+        let word = found[0].to_lowercase();
+        if word == "pfd" {
+            return "pdf".to_string();
+        }
+        VERBS
+            .iter()
+            .find(|verb| {
+                !word.starts_with(**verb)
+                    && !NOT_TYPOS.contains(&word.as_str())
+                    && one_slip(&word, verb)
+            })
+            .map_or_else(|| found[0].to_string(), |verb| verb.to_string())
+    })
+    .into_owned()
+}
+
+/// True if one letter is missing, extra, wrong or swapped with the next.
+fn one_slip(typed: &str, meant: &str) -> bool {
+    let (a, b) = (typed.as_bytes(), meant.as_bytes());
+    let start = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+    let (a, b) = (&a[start..], &b[start..]);
+    // The first letter is nearly always right.
+    start > 0
+        && match a.len() as i64 - b.len() as i64 {
+            0 => {
+                a.len() > 1 && a[0] == b[1] && a[1] == b[0] && a[2..] == b[2..]
+                    || !a.is_empty() && a[1..] == b[1..]
+            }
+            1 => a[1..] == *b,
+            -1 => *a == b[1..],
+            _ => false,
+        }
+}
+
+/// The format, if a message only asks to hand over what is already there.
+fn hand_over(text: &str) -> Option<Format> {
+    if text.len() > 200 {
+        return None;
+    }
+    let text = without_typos(text);
+    let format = named(&text).or_else(|| {
+        // "PDF please" names it, and so does "word?" on its own.
+        (text.trim_matches(|c: char| !c.is_alphanumeric()))
+            .eq_ignore_ascii_case("word")
+            .then_some(Format::Word)
+    })?;
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .all(|word| HANDING_OVER.contains(&format!(" {word} ")))
+        .then_some(format)
+}
+
+/// When someone wants the last answer as a file, it only has to be copied. No model is involved,
+/// so nothing gets lost, reworded or refused. Returns the answer to show, with the file in it.
+pub fn ready_made(messages: &[Message]) -> Option<(Format, String)> {
+    static BLOCK: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?m)^`{3,}(document|csv)\b").unwrap());
+    let (last, earlier) = messages.split_last()?;
+    if !last.files.is_empty() {
+        return None;
+    }
+    let format = hand_over(last.content.trim())?;
+    let mut before = earlier.len();
+    while before > 0 {
+        before -= 1;
+        let answer = &earlier[before];
+        if answer.role != "assistant" {
+            continue;
+        }
+        let text = answer.content.trim();
+        let block = BLOCK.captures(text).map(|found| found[1].to_string());
+        // An earlier try at the same thing that went wrong ("I can't make PDFs") isn't what they mean.
+        let failed_try = block.is_none()
+            && before > 0
+            && earlier[before - 1].role == "user"
+            && hand_over(earlier[before - 1].content.trim()).is_some();
+        if failed_try {
+            continue;
+        }
+        if answer.picture.is_some() || text.is_empty() {
+            return None;
+        }
+        return match (block.as_deref(), format) {
+            // Only a table can become a spreadsheet by itself, and a table is no Word file.
+            (Some("csv"), Format::Word) | (Some("document") | None, Format::Excel) => None,
+            (Some(_), _) => Some((format, text.into())),
+            (None, _) => {
+                // Longer marks than any inside, so code in the answer doesn't end the document.
+                let longest = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+                let marks = "`".repeat(longest.max(7) + 1);
+                Some((format, format!("{marks}document\n{text}\n{marks}")))
+            }
+        };
+    }
+    None
+}
+
+/// The file to save by itself once the model has written it, if one was asked for by name.
+pub fn wanted(messages: &[Message]) -> Option<Format> {
+    let (last, earlier) = messages.split_last()?;
+    match reminder(messages)? {
+        CHANGED => named(&last.content).or_else(|| {
+            let saved = earlier.last()?.saved.as_deref()?;
+            Some(match saved.rsplit('.').next()? {
+                "pdf" => Format::Pdf,
+                "docx" => Format::Word,
+                "xlsx" => Format::Excel,
+                _ => return None,
+            })
+        }),
+        TABLE => named(&without_typos(&last.content)).filter(|f| *f != Format::Word),
+        _ => named(&without_typos(&last.content)).filter(|f| *f != Format::Excel),
+    }
+}
 
 const DOCUMENT: &str = "\n\n(Write it as a file: your reply is one ```document code block that holds the complete text in Markdown and \
 starts with a # title. You can do this, runbn turns the block into a Word or PDF file.)";
@@ -52,7 +222,17 @@ const CHANGED: &str = "\n\n(If this asks for a change to the file, write the who
 /// file, this goes right after their message.
 pub fn reminder(messages: &[Message]) -> Option<&'static str> {
     let (last, earlier) = messages.split_last()?;
-    let text = last.content.trim();
+    let text = without_typos(last.content.trim());
+    let text = text.as_str();
+    if text.len() <= 300 && !HOW.is_match(text) {
+        if let Some(found) = DESTINATION.captures(text) {
+            return Some(if found.get(1).is_some() {
+                TABLE
+            } else {
+                DOCUMENT
+            });
+        }
+    }
     if QUESTION.is_match(text) || text.len() > 2000 {
         return None;
     }
@@ -299,6 +479,99 @@ mod tests {
         let chat = |text: &str| [earlier.clone(), Message::new("user", text)];
         assert_eq!(reminder(&chat("Make it shorter")), Some(CHANGED));
         assert_eq!(reminder(&chat("Thank you!")), None);
+    }
+
+    #[test]
+    fn asking_for_the_last_answer_as_a_file_copies_it() {
+        let answer = "## Quantization\n\n```sh\nllama-quantize\n```\nMakes models smaller.";
+        let chat = |text: &str| {
+            [
+                Message::new("user", "what is quantization"),
+                Message::new("assistant", answer),
+                Message::new("user", text),
+            ]
+        };
+        for text in [
+            "generte it in a pdf file and send it to me",
+            "generate it in a pdf file and send it to me",
+            "convert this to pdf",
+            "give me that in pdf",
+            "give me the pdf",
+            "send it as a pdf",
+            "PDF please",
+            "can i get this as a pdf?",
+            "Download this as pfd",
+            "make it a pdf",
+        ] {
+            let (format, made) = ready_made(&chat(text)).expect(text);
+            assert_eq!(format, Format::Pdf, "{text}");
+            assert!(made.starts_with("````````document\n## Q"), "{text}");
+            assert!(made.contains(answer), "{text}");
+        }
+        assert_eq!(
+            ready_made(&chat("save it as a word file")).unwrap().0,
+            Format::Word
+        );
+        for text in [
+            "make me a pdf about volcanoes",
+            "make it shorter, as a pdf",
+            "translate this to French as a pdf",
+            "how do I make a pdf?",
+            "don't make a pdf",
+            "is this a pdf?",
+            "thank you",
+            "convert this to excel",
+        ] {
+            assert_eq!(ready_made(&chat(text)), None, "{text}");
+        }
+        assert_eq!(ready_made(&[Message::new("user", "make a pdf")]), None);
+    }
+
+    #[test]
+    fn a_refusal_is_not_mistaken_for_the_answer() {
+        let chat = [
+            Message::new("user", "what is quantization"),
+            Message::new("assistant", "It makes models smaller."),
+            Message::new("user", "generte it in a pdf file"),
+            Message::new("assistant", "I can't create PDF files."),
+            Message::new("user", "generate it in a pdf"),
+        ];
+        assert!(ready_made(&chat).unwrap().1.contains("smaller"));
+    }
+
+    #[test]
+    fn files_asked_for_by_name_are_saved() {
+        let format = |text: &str| wanted(&[Message::new("user", text)]);
+        assert_eq!(format("generte a pdf about volcanoes"), Some(Format::Pdf));
+        assert_eq!(
+            format("Explain volcanoes to a child as a pdf"),
+            Some(Format::Pdf)
+        );
+        assert_eq!(
+            format("Summarise the French Revolution in pdf"),
+            Some(Format::Pdf)
+        );
+        assert_eq!(
+            format("list the planets and convert to excel"),
+            Some(Format::Excel)
+        );
+        for text in [
+            "Write a letter to my landlord",
+            "Summarise this pdf",
+            "How do I convert word to pdf?",
+            "Explain how to convert a file to pdf",
+            "what does it say in the pdf",
+            "Translate my general report",
+            "Solve this in word problems",
+        ] {
+            assert_eq!(format(text), None, "{text}");
+        }
+        let mut earlier = Message::new("assistant", "```document\n# Letter\n```");
+        earlier.saved = Some("Letter.pdf".into());
+        assert_eq!(
+            wanted(&[earlier, Message::new("user", "Make it shorter")]),
+            Some(Format::Pdf)
+        );
     }
 
     #[test]

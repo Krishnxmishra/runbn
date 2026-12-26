@@ -1,4 +1,4 @@
-import { ArrowUp, Check, ChevronDown, FileText, Image, Lightbulb, Paperclip, Square, X } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, FileCheck, FileText, FolderOpen, Image, Lightbulb, Paperclip, Square, X } from "lucide-react";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Bunny, RunningBunny } from "../components/Logo";
 import { CopyButton, Markdown } from "../components/Markdown";
@@ -6,7 +6,7 @@ import { PictureView } from "../components/PictureView";
 import { Progress } from "../components/Progress";
 import { Button } from "../components/ui";
 import { api, makesPictures, type Attachment, type Message } from "../lib/api";
-import { asDocument } from "../lib/artifacts";
+import { artifactIn, asDocument } from "../lib/artifacts";
 import { READABLE, readFile } from "../lib/reading";
 import { useApp, type Reply } from "../state";
 import { Mentioned } from "../components/Mentioned";
@@ -103,6 +103,7 @@ function Thinking({ text, active }: { text: string; active: boolean }) {
 const PHASES: Partial<Record<Reply["phase"], string>> = {
   loading: "Waking up the model. The first reply takes a moment.",
   reading: "Reading…",
+  saving: "Making your file…",
   searching: "Looking through runbn's models…",
 };
 
@@ -121,10 +122,31 @@ function FileChip({ file, onRemove }: { file: { name: string; cut?: boolean }; o
   );
 }
 
+/** A finished file, ready to open. */
+function SavedFile({ name }: { name: string }) {
+  const { setNotice } = useApp();
+  const open = (folder: boolean) => void api.openSaved(name, folder).catch((error) => setNotice(String(error)));
+  return (
+    <div className="mt-3 flex items-center gap-2 rounded-2xl border border-line-bright bg-navy py-2.5 pr-3 pl-4">
+      <FileCheck size={22} className="mr-2 shrink-0 text-cyan" aria-hidden />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate font-semibold">{name}</span>
+        <span className="block text-sm text-muted">Saved to Downloads</span>
+      </span>
+      <button type="button" aria-label="Show in folder" title="Show in folder" onClick={() => open(true)} className="grid size-9 place-items-center rounded-xl text-muted transition-colors hover:bg-raised hover:text-text">
+        <FolderOpen size={17} />
+      </button>
+      <Button kind="primary" onClick={() => open(false)}>
+        Open
+      </Button>
+    </div>
+  );
+}
+
 /** Any longer answer can be saved as Word or PDF, even if the model didn't make a document. */
 function AsDocument({ text }: { text: string }) {
   const { setArtifact } = useApp();
-  if (text.length < 200 || text.includes("```")) return null;
+  if (text.length < 200 || artifactIn(text)) return null;
   return (
     <button
       type="button"
@@ -157,6 +179,7 @@ function Bubble({ message, phase }: { message: Message; phase?: Reply["phase"] }
       {message.content && <Markdown text={message.content} live={!!phase} />}
       {message.picture && <PictureView picture={message.picture} />}
       {phase === "writing" && <span className="caret mt-1 inline-block h-4 w-1.5 rounded-full bg-cyan" aria-hidden />}
+      {message.saved && <SavedFile name={message.saved} />}
       {!phase && message.partial && (
         <p className="mt-3 text-sm text-muted">Your files are too long to read at once, so this is based on the parts that match your question.</p>
       )}

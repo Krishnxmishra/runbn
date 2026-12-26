@@ -52,6 +52,15 @@ export function widenDocuments(text: string): string {
   return lines.join("\n");
 }
 
+/** The finished document or table in an answer. */
+export function artifactIn(text: string): Artifact | null {
+  for (const [, , language, code] of widenDocuments(withoutFileMarks(text)).matchAll(/^(`{3,})([\w+#-]*)[ \t]*\n([\s\S]*?)\n\1[ \t]*$/gm)) {
+    const artifact = asArtifact(language.toLowerCase(), code);
+    if (artifact?.kind === "document" || artifact?.kind === "table") return artifact;
+  }
+  return null;
+}
+
 /** Files are handed to models between <file> marks, which they sometimes copy into the answer. */
 export function withoutFileMarks(text: string): string {
   if (!/<\/?file\b/.test(text)) return text;

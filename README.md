@@ -10,7 +10,7 @@
 
 Works on 64-bit Windows 10 and 11. See the [documentation](https://krishnxmishra.github.io/runbn/docs.html) for help.
 
-**Files.** Add PDF, Word, Excel, PowerPoint and text files to a chat and ask about them. Ask for a letter, report or spreadsheet, and save it as Word, PDF or Excel. All of it happens on your PC.
+**Files.** Add PDF, Word, Excel, PowerPoint and text files to a chat and ask about them. Ask for a letter, report or spreadsheet, or say "give me that as a PDF", and the file lands in your Downloads folder. All of it happens on your PC.
 
 **Pictures too.** Install an image model such as Z-Image Turbo or FLUX.2 Klein, then ask for a picture in any chat. runbn switches to the image model by itself. This needs about 16 GB of memory, and a picture takes a minute or two on integrated graphics.
 

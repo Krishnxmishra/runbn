@@ -52,6 +52,10 @@ pub enum Event {
     Text {
         text: String,
     },
+    /// The user asked for this kind of file, so the window saves it once it is written.
+    Save {
+        format: documents::Format,
+    },
     /// `truncated` means the reply hit the length limit.
     Done {
         truncated: bool,
