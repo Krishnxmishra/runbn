@@ -99,7 +99,12 @@ export interface Message {
   files?: Attachment[];
   /** The files were too long, so this answer is based on parts of them. */
   partial?: boolean;
+  /** The file made from this answer, by its name in the Downloads folder. */
+  saved?: string;
 }
+
+/** The kinds of file someone can ask for by name. */
+export type FileFormat = "pdf" | "word" | "excel";
 
 export interface Conversation {
   id: string;
@@ -140,6 +145,7 @@ export type ReplyEvent =
   | { type: "picture"; picture: Picture }
   | { type: "thinking"; text: string }
   | { type: "text"; text: string }
+  | { type: "save"; format: FileFormat }
   | { type: "done"; truncated: boolean };
 
 /** Image models make pictures instead of chatting. */
@@ -175,6 +181,7 @@ export const api = {
   saveDocument: (name: string, bytes: Uint8Array) => sendFile<string>("save_document", name, bytes),
   saveWorkbook: (name: string, rows: Cell[][]) => invoke<string>("save_workbook", { name, rows }),
   savePdf: (name: string, html: string, letter: boolean) => invoke<string>("save_pdf", { name, html, letter }),
+  openSaved: (name: string, folder: boolean) => invoke<void>("open_saved", { name, folder }),
   stop: () => invoke<void>("stop_reply"),
   send(modelId: string, messages: Message[], think: boolean, onEvent: (event: ReplyEvent) => void) {
     const events = new Channel<ReplyEvent>();

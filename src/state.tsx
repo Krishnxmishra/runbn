@@ -1,12 +1,13 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Artifact } from "./lib/artifacts";
-import { api, makesPictures, type Catalog, type Conversation, type Download, type Hardware, type Installed, type Message } from "./lib/api";
+import { saveAnswer } from "./lib/saving";
+import { api, makesPictures, type Catalog, type Conversation, type Download, type FileFormat, type Hardware, type Installed, type Message } from "./lib/api";
 
 export type View = { page: "chat"; chatId: string | null } | { page: "models" } | { page: "installed" } | { page: "connect" };
 
 export interface Reply {
   chatId: string;
-  phase: "loading" | "reading" | "searching" | "thinking" | "writing" | "painting";
+  phase: "loading" | "reading" | "searching" | "thinking" | "writing" | "painting" | "saving";
   painting?: { model: string; share: number };
 }
 
@@ -169,6 +170,7 @@ function useAppState() {
     async (chat: Conversation, think: boolean) => {
       const { id } = chat;
       let answer: Message = { role: "assistant", content: "" };
+      let wanted: FileFormat | undefined;
       let redraw: ReturnType<typeof setTimeout> | undefined;
       const withAnswer = () => ({ ...chat, updated: Date.now(), messages: [...chat.messages, answer] });
       const store = async (value: Conversation) => {
@@ -189,6 +191,7 @@ function useAppState() {
         await api.send(chat.modelId, chat.messages, think, (event) => {
           if (event.type === "loading") mine("loading");
           else if (event.type === "done") setCutShort(event.truncated ? id : null);
+          else if (event.type === "save") wanted = event.format;
           else if (event.type === "ready") mine("reading");
           else if (event.type === "searching") mine("searching");
           else if (event.type === "painting") {
@@ -210,6 +213,11 @@ function useAppState() {
             }, 60);
           }
         });
+        if (wanted) {
+          mine("saving");
+          const saved = await saveAnswer(answer.content, wanted);
+          if (saved) answer = { ...answer, saved };
+        }
       } catch (error) {
         setReplyError({ chatId: id, text: String(error) });
       } finally {

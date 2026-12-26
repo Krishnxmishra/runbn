@@ -193,6 +193,13 @@ async fn send_message(
         return paint(&app, turn, &hardware, painter, prompt, &send).await;
     }
 
+    if let Some((format, text)) = documents::ready_made(&messages) {
+        send(Event::Text { text });
+        send(Event::Save { format });
+        send(Event::Done { truncated: false });
+        return Ok(());
+    }
+
     let context = compat::context_for(&hardware, &model);
     let briefing = {
         let models = app.models.lock().unwrap();
@@ -204,6 +211,9 @@ async fn send_message(
         });
         send(Event::Done { truncated: false });
         return Ok(());
+    }
+    if let Some(format) = documents::wanted(&messages) {
+        send(Event::Save { format });
     }
     let picture = app
         .engine
@@ -356,6 +366,27 @@ fn save_picture(
         .and_then(|path| std::fs::read(path).ok())
         .ok_or("This picture is no longer on this PC.")?;
     store::save_new(&downloads(&handle)?, &format!("{name}.png"), &picture)
+}
+
+/// Opens a file runbn saved, or shows it in its folder.
+#[tauri::command(async)]
+fn open_saved(handle: tauri::AppHandle, name: String, folder: bool) -> Result<()> {
+    // Only documents directly in Downloads, whatever a chat file claims.
+    let safe = std::path::Path::new(&name).file_name() == Some(name.as_ref())
+        && !name.contains(':')
+        && [".pdf", ".docx", ".xlsx"]
+            .iter()
+            .any(|end| name.ends_with(end));
+    let path = downloads(&handle)?.join(&name);
+    if !safe || !path.is_file() {
+        return Err(format!("{name} is no longer in your Downloads folder."));
+    }
+    let opened = if folder {
+        tauri_plugin_opener::reveal_item_in_dir(&path)
+    } else {
+        tauri_plugin_opener::open_path(&path, None::<&str>)
+    };
+    opened.map_err(|_| format!("Couldn't open {name}. It is in your Downloads folder."))
 }
 
 fn downloads(handle: &tauri::AppHandle) -> Result<PathBuf> {
@@ -579,6 +610,7 @@ pub fn run() {
             save_document,
             save_workbook,
             save_pdf,
+            open_saved,
             connect_status,
             set_connect,
             stop_job,

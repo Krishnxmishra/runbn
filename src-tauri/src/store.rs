@@ -20,6 +20,9 @@ pub struct Message {
     /// The files were too long, so this answer is based on parts of them.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub partial: bool,
+    /// The file made from this answer, by its name in the Downloads folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved: Option<String>,
 }
 
 impl Message {
@@ -31,6 +34,7 @@ impl Message {
             picture: None,
             files: vec![],
             partial: false,
+            saved: None,
         }
     }
 }
