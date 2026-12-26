@@ -1,26 +1,90 @@
-import { Download, RotateCw, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { ChevronDown, Download, RotateCw, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
-import { pageFor } from "../lib/artifacts";
+import { pageFor, type Artifact } from "../lib/artifacts";
 import { formats } from "../lib/saving";
 import { useApp } from "../state";
 import { CopyButton } from "./Markdown";
 import { IconButton } from "./ui";
 
+/** One button that lists the formats, or saves right away if there is only one. */
+function SaveButton({ artifact }: { artifact: Artifact }) {
+  const { setNotice } = useApp();
+  const [open, setOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const choices = Object.entries(formats(artifact));
+
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: Event) => {
+      if (e instanceof KeyboardEvent ? e.key === "Escape" : !root.current?.contains(e.target as Node)) setOpen(false);
+    };
+    window.addEventListener("pointerdown", close);
+    window.addEventListener("keydown", close);
+    // Clicks on the preview don't reach this window.
+    window.addEventListener("blur", close);
+    return () => {
+      window.removeEventListener("pointerdown", close);
+      window.removeEventListener("keydown", close);
+      window.removeEventListener("blur", close);
+    };
+  }, [open]);
+
+  const save = async (make: () => Promise<string>) => {
+    setOpen(false);
+    setSaving(true);
+    try {
+      setNotice(`Saved to Downloads as ${await make()}`);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : String(error));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div ref={root} className="relative">
+      <button
+        type="button"
+        disabled={saving}
+        aria-haspopup={choices.length > 1 ? "menu" : undefined}
+        aria-expanded={choices.length > 1 ? open : undefined}
+        onClick={() => (choices.length > 1 ? setOpen(!open) : void save(choices[0][1]))}
+        className="inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-sm font-medium text-muted transition-colors hover:bg-raised hover:text-text disabled:opacity-60"
+      >
+        <Download size={15} /> {saving ? "Saving…" : "Save"} {choices.length > 1 && <ChevronDown size={14} />}
+      </button>
+      {open && (
+        <div role="menu" className="absolute top-10 right-0 z-20 w-44 rounded-2xl border border-line-bright bg-navy p-1.5 shadow-2xl shadow-black/60">
+          {choices.map(([format, make]) => (
+            <button key={format} type="button" role="menuitem" onClick={() => void save(make)} className="block w-full rounded-xl px-3 py-2 text-left text-sm font-medium hover:bg-raised">
+              {format}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** Shows a picture, page or document the AI made, in a sandbox with no access to the app or the internet. */
 export function ArtifactPanel() {
-  const { artifact, setArtifact, setNotice } = useApp();
+  const { artifact, setArtifact, editArtifact, setNotice, view, reply } = useApp();
   const [tab, setTab] = useState<"preview" | "code">("preview");
   const [address, setAddress] = useState("");
   const [round, setRound] = useState(0);
-  const [saving, setSaving] = useState("");
+  const [draft, setDraft] = useState("");
+  const mine = useRef("");
 
   useEffect(() => {
     if (!artifact) return;
     let current = true;
-    setTab("preview");
+    setDraft(artifact.code);
+    // Stay where the person is writing.
+    if (mine.current !== artifact.code) setTab("preview");
     pageFor(artifact)
-      .then(api.preview)
+      .then((page) => (current ? api.preview(page) : ""))
       .then((url) => current && setAddress(url))
       .catch((error) => setNotice(String(error)));
     return () => {
@@ -30,15 +94,13 @@ export function ArtifactPanel() {
 
   if (!artifact) return null;
   const plays = artifact.kind === "page" || artifact.kind === "picture";
-  const save = async (format: string, make: () => Promise<string>) => {
-    setSaving(format);
-    try {
-      setNotice(`Saved to Downloads as ${await make()}`);
-    } catch (error) {
-      setNotice(error instanceof Error ? error.message : String(error));
-    } finally {
-      setSaving("");
-    }
+  const chatId = view.page === "chat" ? view.chatId : null;
+  // A reply that is being written would overwrite the change.
+  const editable = !plays && !!chatId && reply?.chatId !== chatId;
+  const keep = () => {
+    if (!editable || !draft.trim() || draft === artifact.code) return;
+    mine.current = draft;
+    void editArtifact(chatId, artifact, draft);
   };
   return (
     <section
@@ -53,10 +115,13 @@ export function ArtifactPanel() {
               key={key}
               type="button"
               aria-pressed={tab === key}
-              onClick={() => setTab(key)}
+              onClick={() => {
+                keep();
+                setTab(key);
+              }}
               className={`h-7 rounded-full px-3 text-sm font-medium ${tab === key ? "bg-white text-black" : "text-muted hover:text-text"}`}
             >
-              {key === "preview" ? "Preview" : plays ? "Code" : "Text"}
+              {key === "preview" ? "Preview" : plays ? "Code" : "Edit"}
             </button>
           ))}
         </div>
@@ -65,26 +130,27 @@ export function ArtifactPanel() {
             <RotateCw size={16} />
           </IconButton>
         ) : (
-          tab === "code" && <CopyButton text={() => artifact.code} />
+          tab === "code" && <CopyButton text={() => draft} />
         )}
-        {Object.entries(formats(artifact)).map(([format, make]) => (
-          <button
-            key={format}
-            type="button"
-            disabled={!!saving}
-            title="Save to Downloads"
-            onClick={() => void save(format, make)}
-            className="inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-sm font-medium text-muted transition-colors hover:bg-raised hover:text-text disabled:opacity-60"
-          >
-            <Download size={15} /> {saving === format ? "Saving…" : format}
-          </button>
-        ))}
+        <SaveButton artifact={artifact} />
         <IconButton label="Close" onClick={() => setArtifact(null)}>
           <X size={18} />
         </IconButton>
       </header>
       {tab === "code" ? (
-        <pre className="selectable min-h-0 flex-1 overflow-auto p-5 text-[0.82rem] leading-relaxed">{artifact.code}</pre>
+        plays ? (
+          <pre className="selectable min-h-0 flex-1 overflow-auto p-5 text-[0.82rem] leading-relaxed">{artifact.code}</pre>
+        ) : (
+          <textarea
+            aria-label="Text of the file"
+            value={draft}
+            readOnly={!editable}
+            spellCheck
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={keep}
+            className="selectable min-h-0 flex-1 resize-none bg-transparent p-5 text-[0.9rem] leading-relaxed outline-none"
+          />
+        )
       ) : (
         address && <iframe key={`${address}${round}`} src={address} title={artifact.title} sandbox="allow-scripts" className="min-h-0 w-full flex-1 bg-white" />
       )}

@@ -9,6 +9,7 @@ mod images;
 mod mcp;
 mod models;
 mod platform;
+mod scan;
 mod store;
 mod tasks;
 mod updates;
@@ -200,7 +201,13 @@ async fn send_message(
         return Ok(());
     }
 
-    let context = compat::context_for(&hardware, &model);
+    let context = match files::length(&messages) {
+        0 => compat::context_for(&hardware, &model),
+        length => {
+            let loaded = app.engine.is_loaded(&model.id).await;
+            compat::context_with_files(&hardware, &model, length, loaded)
+        }
+    };
     let briefing = {
         let models = app.models.lock().unwrap();
         Briefing::new(&hardware, &model, &installed, &models)
@@ -300,6 +307,21 @@ fn read_document(request: tauri::ipc::Request) -> Result<Attachment> {
     files::read(&sent_name(&request)?, sent_bytes(&request)?)
 }
 
+/// Reads pages of a PDF that have no text of their own. Announces each one with "scanned".
+#[tauri::command(async)]
+fn read_scans(handle: tauri::AppHandle, request: tauri::ipc::Request) -> Result<Vec<String>> {
+    let name = sent_name(&request)?;
+    let pages: Vec<u32> = request
+        .headers()
+        .get("pages")
+        .and_then(|pages| serde_json::from_slice(pages.as_bytes()).ok())
+        .unwrap_or_default();
+    scan::pages(sent_bytes(&request)?, &pages, |done| {
+        let _ = handle.emit("scanned", (done, pages.len()));
+    })
+    .map_err(|problem| format!("{name} {problem}"))
+}
+
 /// Saves a finished file to the Downloads folder.
 #[tauri::command(async)]
 fn save_document(handle: tauri::AppHandle, request: tauri::ipc::Request) -> Result<String> {
@@ -342,7 +364,7 @@ async fn save_pdf(
     app: State<'_, App>,
     name: String,
     html: String,
-    letter: bool,
+    paper: documents::Paper,
 ) -> Result<String> {
     let _one_at_a_time = app.printing.lock().await;
     *app.print.lock().unwrap() = html;
@@ -351,7 +373,7 @@ async fn save_pdf(
     } else {
         "artifact://localhost/print"
     };
-    let bytes = documents::pdf(&handle, address, letter).await?;
+    let bytes = documents::pdf(&handle, address, paper).await?;
     store::save_new(&downloads(&handle)?, &format!("{name}.pdf"), &bytes)
 }
 
@@ -374,7 +396,7 @@ fn open_saved(handle: tauri::AppHandle, name: String, folder: bool) -> Result<()
     // Only documents directly in Downloads, whatever a chat file claims.
     let safe = std::path::Path::new(&name).file_name() == Some(name.as_ref())
         && !name.contains(':')
-        && [".pdf", ".docx", ".xlsx"]
+        && [".pdf", ".docx", ".xlsx", ".pptx"]
             .iter()
             .any(|end| name.ends_with(end));
     let path = downloads(&handle)?.join(&name);
@@ -607,6 +629,7 @@ pub fn run() {
             save_artifact,
             save_picture,
             read_document,
+            read_scans,
             save_document,
             save_workbook,
             save_pdf,

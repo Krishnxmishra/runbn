@@ -24,13 +24,18 @@ pub fn read(name: &str, bytes: &[u8]) -> Result<Attachment, String> {
     let text = std::panic::catch_unwind(|| match extension.as_deref().unwrap_or("") {
         "docx" | "docm" => word(bytes),
         "pptx" | "pptm" => slides(bytes),
+        "odt" | "odp" => open_document(bytes),
+        "rtf" => Ok(rich_text(bytes)),
+        "epub" => book(bytes),
+        "html" | "htm" | "xhtml" => plain(bytes)
+            .map(|page| web_page(&page))
+            .ok_or_else(|| DAMAGED.to_string()),
         "xlsx" | "xlsm" | "xlsb" | "xls" | "ods" => workbook(bytes),
-        "doc" | "ppt" | "odt" | "odp" | "rtf" | "pages" | "epub" => {
+        "doc" | "ppt" | "pages" | "numbers" | "key" | "mobi" => {
             Err("can't be read. Save it as Word (.docx), PowerPoint (.pptx) or PDF first.".into())
         }
-        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "heic" | "tif" | "tiff" => {
-            Err("is a picture. The models in runbn can only read text.".into())
-        }
+        "png" | "jpg" | "jpeg" | "jfif" | "gif" | "webp" | "bmp" | "heic" | "avif" | "tif"
+        | "tiff" => crate::scan::picture(bytes),
         _ => plain(bytes).ok_or_else(|| "isn't a kind of file runbn can read.".to_string()),
     })
     .unwrap_or_else(|_| Err(DAMAGED.into()))
@@ -96,10 +101,23 @@ fn attribute<'a>(node: &Node<'a, '_>, name: &str) -> Option<&'a str> {
 }
 
 fn word(bytes: &[u8]) -> Result<String, String> {
-    let xml = part(&mut open(bytes)?, "word/document.xml")?;
+    let mut archive = open(bytes)?;
+    let xml = part(&mut archive, "word/document.xml")?;
     let document = Document::parse(&xml).map_err(|_| DAMAGED)?;
     let mut text = String::new();
     blocks(document.root_element(), &mut text);
+    for (name, title) in [("footnotes", "Footnotes"), ("comments", "Comments")] {
+        let Ok(xml) = part(&mut archive, &format!("word/{name}.xml")) else {
+            continue;
+        };
+        let mut notes = String::new();
+        if let Ok(document) = Document::parse(&xml) {
+            blocks(document.root_element(), &mut notes);
+        }
+        if !notes.trim().is_empty() {
+            text.push_str(&format!("## {title}\n\n{notes}"));
+        }
+    }
     Ok(text)
 }
 
@@ -167,6 +185,8 @@ fn runs(node: Node, out: &mut String) {
             "t" => out.push_str(child.text().unwrap_or("")),
             "tab" => out.push('\t'),
             "br" | "cr" => out.push('\n'),
+            // Page and slide numbers.
+            "fld" if attribute(&child, "type") == Some("slidenum") => {}
             // The same text again, for old versions of Word.
             "Fallback" | "pPr" | "rPr" => {}
             // A text box inside a paragraph.
@@ -195,17 +215,322 @@ fn slides(bytes: &[u8]) -> Result<String, String> {
         let xml = part(&mut archive, &format!("ppt/slides/slide{number}.xml"))?;
         let slide = Document::parse(&xml).map_err(|_| DAMAGED)?;
         text.push_str(&format!("[Slide {number}]\n"));
-        for line in slide.descendants().filter(|n| is(n, "p")) {
-            let mut words = String::new();
-            runs(line, &mut words);
-            if !words.trim().is_empty() {
-                text.push_str(words.trim());
-                text.push('\n');
-            }
+        let mut words = String::new();
+        blocks(slide.root_element(), &mut words);
+        text.push_str(&words.replace("\n\n", "\n"));
+        if let Some(notes) = speaker_notes(&mut archive, number) {
+            text.push_str(&format!("Speaker notes: {notes}\n"));
         }
         text.push('\n');
     }
     Ok(text)
+}
+
+fn speaker_notes(archive: &mut Archive, slide: u32) -> Option<String> {
+    let links = part(archive, &format!("ppt/slides/_rels/slide{slide}.xml.rels")).ok()?;
+    let file = links
+        .split("../")
+        .find(|part| part.starts_with("notesSlides/"))?
+        .split('"')
+        .next()?;
+    let xml = part(archive, &format!("ppt/{file}")).ok()?;
+    let notes = Document::parse(&xml).ok()?;
+    // The page also holds the slide number and a picture of the slide.
+    let body = notes.descendants().find(|n| {
+        is(n, "sp")
+            && n.descendants()
+                .any(|p| is(&p, "ph") && attribute(&p, "type") == Some("body"))
+    })?;
+    let mut text = String::new();
+    blocks(body, &mut text);
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!text.is_empty()).then_some(text)
+}
+
+/// LibreOffice and other OpenDocument files.
+fn open_document(bytes: &[u8]) -> Result<String, String> {
+    fn words(node: Node, out: &mut String) {
+        for child in node.children() {
+            if child.is_text() {
+                out.push_str(child.text().unwrap_or(""));
+                continue;
+            }
+            match child.tag_name().name() {
+                "tab" => out.push('\t'),
+                "line-break" => out.push('\n'),
+                "s" => out.push(' '),
+                "annotation" => {}
+                _ => words(child, out),
+            }
+        }
+    }
+    fn walk(node: Node, list: bool, out: &mut String) {
+        for child in node.children().filter(|n| n.is_element()) {
+            let mut text = String::new();
+            match child.tag_name().name() {
+                "h" => {
+                    words(child, &mut text);
+                    let level = attribute(&child, "outline-level").and_then(|l| l.parse().ok());
+                    out.push_str(&format!(
+                        "{} {}\n\n",
+                        "#".repeat(level.unwrap_or(1).clamp(1, 6)),
+                        text.trim()
+                    ));
+                }
+                "p" => {
+                    words(child, &mut text);
+                    if !text.trim().is_empty() {
+                        out.push_str(&format!(
+                            "{}{}\n\n",
+                            if list { "- " } else { "" },
+                            text.trim()
+                        ));
+                    }
+                }
+                "table-row" => {
+                    let cells = child.children().filter(|n| is(n, "table-cell"));
+                    let cells: Vec<String> = cells
+                        .map(|cell| {
+                            let mut text = String::new();
+                            walk(cell, false, &mut text);
+                            text.split_whitespace().collect::<Vec<_>>().join(" ")
+                        })
+                        .collect();
+                    out.push_str(&format!("| {} |\n", cells.join(" | ")));
+                }
+                "list-item" => walk(child, true, out),
+                "tracked-changes" => {}
+                _ => walk(child, list, out),
+            }
+        }
+    }
+    let xml = part(&mut open(bytes)?, "content.xml")?;
+    let document = Document::parse(&xml).map_err(|_| DAMAGED)?;
+    let mut text = String::new();
+    walk(document.root_element(), false, &mut text);
+    Ok(text)
+}
+
+/// The chapters of an e-book, in reading order.
+fn book(bytes: &[u8]) -> Result<String, String> {
+    let mut archive = open(bytes)?;
+    if archive.index_for_name("META-INF/encryption.xml").is_some()
+        && archive.index_for_name("META-INF/rights.xml").is_some()
+    {
+        return Err("is copy-protected, so it can't be read.".into());
+    }
+    let container = part(&mut archive, "META-INF/container.xml")?;
+    let container = Document::parse(&container).map_err(|_| DAMAGED)?;
+    let index = container
+        .descendants()
+        .find_map(|n| attribute(&n, "full-path").map(String::from))
+        .ok_or(DAMAGED)?;
+    let folder = index.rsplit_once('/').map_or("", |(folder, _)| folder);
+    let package = part(&mut archive, &index)?;
+    let package = Document::parse(&package).map_err(|_| DAMAGED)?;
+    let files: HashMap<&str, &str> = package
+        .descendants()
+        .filter(|n| is(n, "item"))
+        .filter_map(|n| Some((attribute(&n, "id")?, attribute(&n, "href")?)))
+        .collect();
+    let mut text = String::new();
+    for chapter in package.descendants().filter(|n| is(n, "itemref")) {
+        let Some(file) = attribute(&chapter, "idref").and_then(|id| files.get(id)) else {
+            continue;
+        };
+        let file = file.replace("%20", " ");
+        let path = if folder.is_empty() {
+            file
+        } else {
+            format!("{folder}/{file}")
+        };
+        if let Ok(page) = part(&mut archive, &path) {
+            text.push_str(&web_page(&page));
+            text.push_str("\n\n");
+        }
+        if text.len() > MAX_TEXT * 4 {
+            break;
+        }
+    }
+    Ok(text)
+}
+
+/// The readable part of a web page.
+fn web_page(html: &str) -> String {
+    static RULES: LazyLock<Vec<(Regex, &str)>> = LazyLock::new(|| {
+        [
+            (r"(?is)<!--.*?-->|<(?:script|style|head|svg|noscript)\b.*?</(?:script|style|head|svg|noscript)\s*>|<!\[CDATA\[|\]\]>|<[?!][^>]*>", ""),
+            (r"\s+", " "),
+            (r"(?i)<h1\b[^>]*>", "\n\n# "),
+            (r"(?i)<h2\b[^>]*>", "\n\n## "),
+            (r"(?i)<h[3-6]\b[^>]*>", "\n\n### "),
+            (r"(?i)<li\b[^>]*>", "\n- "),
+            (r"(?i)</t[dh]\s*>", " | "),
+            (r"(?i)<br\b[^>]*>|</tr\s*>", "\n"),
+            (r"(?i)</?(?:p|div|section|article|header|footer|ul|ol|table|blockquote|pre|h[1-6]|dd|dt|figure)\b[^>]*>", "\n\n"),
+            (r"<[^>]*>", ""),
+            (r"[ \t]*\n[ \t]*", "\n"),
+            (r"\n{3,}", "\n\n"),
+        ]
+        .map(|(find, put)| (Regex::new(find).unwrap(), put))
+        .into()
+    });
+    static ENTITY: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"&(#x[0-9a-fA-F]+|#\d+|\w+);").unwrap());
+    let mut text = html.to_string();
+    for (find, put) in RULES.iter() {
+        text = find.replace_all(&text, *put).into_owned();
+    }
+    ENTITY
+        .replace_all(&text, |found: &regex::Captures| {
+            let name = &found[1];
+            let code = match name.strip_prefix('#') {
+                Some(hex) if hex.starts_with('x') => u32::from_str_radix(&hex[1..], 16).ok(),
+                Some(number) => number.parse().ok(),
+                None => None,
+            };
+            if let Some(c) = code.and_then(char::from_u32) {
+                return c.to_string();
+            }
+            match name {
+                "amp" => "&",
+                "lt" => "<",
+                "gt" => ">",
+                "quot" => "\"",
+                "apos" => "'",
+                "nbsp" => " ",
+                "ndash" => "–",
+                "mdash" => "—",
+                "hellip" => "…",
+                "lsquo" => "‘",
+                "rsquo" => "’",
+                "ldquo" => "“",
+                "rdquo" => "”",
+                "euro" => "€",
+                "copy" => "©",
+                _ => return found[0].to_string(),
+            }
+            .into()
+        })
+        .trim()
+        .to_string()
+}
+
+/// WordPad and old word processors.
+fn rich_text(bytes: &[u8]) -> String {
+    // Parts that hold settings or pictures instead of text.
+    const HIDDEN: [&str; 12] = [
+        "fonttbl",
+        "colortbl",
+        "stylesheet",
+        "info",
+        "pict",
+        "object",
+        "header",
+        "footer",
+        "themedata",
+        "listtable",
+        "listoverridetable",
+        "generator",
+    ];
+    let mut out = String::new();
+    // For each open bracket: is it hidden, and how many characters stand in for a special one.
+    let mut groups = vec![(false, 1usize)];
+    let mut skip = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        let (hidden, stand_ins) = *groups.last().unwrap_or(&(false, 1));
+        let c = bytes[i];
+        i += 1;
+        match c {
+            b'{' => groups.push((hidden, stand_ins)),
+            b'}' => {
+                if groups.len() > 1 {
+                    groups.pop();
+                }
+            }
+            b'\r' | b'\n' => {}
+            b'\\' => {
+                let Some(&next) = bytes.get(i) else { break };
+                if next == b'\'' {
+                    let code = bytes
+                        .get(i + 1..i + 3)
+                        .and_then(|h| std::str::from_utf8(h).ok());
+                    i += 3;
+                    if skip > 0 {
+                        skip -= 1;
+                    } else if let Some(code) = code.and_then(|h| u8::from_str_radix(h, 16).ok()) {
+                        if !hidden {
+                            out.push_str(&encoding_rs::WINDOWS_1252.decode(&[code]).0);
+                        }
+                    }
+                    continue;
+                }
+                if !next.is_ascii_alphabetic() {
+                    i += 1;
+                    match next {
+                        b'*' => groups.last_mut().unwrap().0 = true,
+                        b'~' if !hidden => out.push(' '),
+                        b'\\' | b'{' | b'}' if !hidden => out.push(next as char),
+                        _ => {}
+                    }
+                    continue;
+                }
+                let start = i;
+                while bytes.get(i).is_some_and(u8::is_ascii_alphabetic) {
+                    i += 1;
+                }
+                let word = std::str::from_utf8(&bytes[start..i]).unwrap_or("");
+                let start = i;
+                if bytes.get(i) == Some(&b'-') {
+                    i += 1;
+                }
+                while bytes.get(i).is_some_and(u8::is_ascii_digit) {
+                    i += 1;
+                }
+                let number: Option<i32> = std::str::from_utf8(&bytes[start..i])
+                    .ok()
+                    .and_then(|n| n.parse().ok());
+                if bytes.get(i) == Some(&b' ') {
+                    i += 1;
+                }
+                if HIDDEN.contains(&word) {
+                    groups.last_mut().unwrap().0 = true;
+                    continue;
+                }
+                if word == "uc" {
+                    groups.last_mut().unwrap().1 = number.unwrap_or(1).max(0) as usize;
+                }
+                if hidden {
+                    continue;
+                }
+                match word {
+                    "par" | "sect" | "page" | "row" => out.push('\n'),
+                    "line" => out.push('\n'),
+                    "tab" => out.push('\t'),
+                    "cell" => out.push_str(" | "),
+                    "emdash" => out.push('—'),
+                    "endash" => out.push('–'),
+                    "lquote" => out.push('‘'),
+                    "rquote" => out.push('’'),
+                    "ldblquote" => out.push('“'),
+                    "rdblquote" => out.push('”'),
+                    "bullet" => out.push('•'),
+                    "u" => {
+                        let code = number.unwrap_or(0);
+                        let code = if code < 0 { code + 65_536 } else { code } as u32;
+                        out.push(char::from_u32(code).unwrap_or('\u{fffd}'));
+                        skip = stand_ins;
+                    }
+                    _ => {}
+                }
+            }
+            _ if skip > 0 => skip -= 1,
+            _ if hidden => {}
+            _ => out.push_str(&encoding_rs::WINDOWS_1252.decode(&[c]).0),
+        }
+    }
+    out
 }
 
 fn workbook(bytes: &[u8]) -> Result<String, String> {
@@ -259,6 +584,20 @@ fn cell(value: &calamine::Data) -> String {
 
 // ---------- Choosing what the model sees ----------
 
+/// Tokens kept for the instructions and a short conversation.
+pub const RESERVED: u64 = 1700;
+/// How much of what remains files may take. The rest is for longer conversations and the answer.
+pub const SHARE: f64 = 0.6;
+
+/// About how much there is to read in a chat's files.
+pub fn length(messages: &[Message]) -> usize {
+    messages
+        .iter()
+        .flat_map(|m| &m.files)
+        .map(|f| tokens(&f.text))
+        .sum()
+}
+
 /// The files of a chat, fitted into the room a model has for them.
 #[derive(Default)]
 pub struct Reading {
@@ -301,8 +640,60 @@ fn quoted(file: &Attachment, text: &str) -> String {
     format!("<file name=\"{name}\">\n{text}\n</file>\n")
 }
 
+/// Can only be answered with everything in view: summaries, and lists or counts of all of something.
+static EVERYTHING: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)summar|overview|outline|key points|main (points|ideas?|findings)|takeaways|gist|tl;?dr|\b(all|every|each) (of )?(the |its |my )?\w+|how many|how often|complete list|what('s| is| does) (this|it|the (file|document|report|pdf|book))( about| say)?\W*$|resum|résum|zusammenfass|riassun").unwrap()
+});
+
+pub fn needs_everything(messages: &[Message]) -> bool {
+    messages
+        .last()
+        .is_some_and(|m| EVERYTHING.is_match(&m.content))
+}
+
+/// Everything in the files, in portions of at most `room` tokens.
+pub fn portions(messages: &[Message], room: usize) -> Vec<String> {
+    let files = messages.iter().flat_map(|m| &m.files);
+    let mut portions = Vec::new();
+    let mut portion = String::new();
+    let mut size = 0;
+    for (at, file) in files.enumerate() {
+        let mut part = String::new();
+        let mut place = String::new();
+        for passage in split(at, &file.text) {
+            let cost = tokens(&passage.text) + 4;
+            if size + cost > room && size > 0 {
+                if !part.is_empty() {
+                    portion.push_str(&quoted(file, std::mem::take(&mut part).trim_end()));
+                }
+                portions.push(std::mem::take(&mut portion));
+                size = 0;
+                place.clear();
+            }
+            if passage.heading != place && !passage.heading.is_empty() {
+                place = passage.heading.clone();
+                if part.is_empty() {
+                    part.push_str(&place);
+                    part.push('\n');
+                }
+            }
+            part.push_str(&passage.text);
+            part.push('\n');
+            size += cost;
+        }
+        if !part.is_empty() {
+            portion.push_str(&quoted(file, part.trim_end()));
+        }
+    }
+    if !portion.is_empty() {
+        portions.push(portion);
+    }
+    portions
+}
+
+/// "solve" or "translate this": best done from the beginning.
 static BROAD: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)summar|overview|outline|key points|main (points|ideas?)|takeaways|gist|tl;?dr|what('s| is| does) (this|it|the (file|document|report|pdf))\b|what('s| is) in|all about|whole (file|document|thing)|read (this|it)|^\W*(please\s+)?(solve|answer|do|finish|complete|check|correct|proofread|translate|explain|rewrite|analy[sz]e)(\s+(it|this|that|these|them|all|everything|the \w+|all of (it|them)))?\W*$|resum|résum|zusammenfass|riassun").unwrap()
+    Regex::new(r"(?i)^\W*((can|could) you\s+)?(please\s+)?(read|solve|answer|do|finish|complete|check|correct|fix|proofread|translate|explain|rewrite|improve|analy[sz]e)(\s+(it|this|that|these|them|all|everything|the \w+|my \w+|all of (it|them)))?(\s+(to|into|in) \w+)?\W*$").unwrap()
 });
 
 /// About how many tokens a model needs for this text. Rather too many than too few.
@@ -375,6 +766,17 @@ them, say that you only saw parts of the file and suggest a more specific questi
             names.join(", ")
         ),
         excerpts,
+    }
+}
+
+/// For files that were read portion by portion.
+pub fn from_notes(notes: String) -> Reading {
+    Reading {
+        system: "\n\nThe user added files to this chat. They are too long to read at once, so you read them part by part and took \
+notes, which come with the user's message. Base your answer on the notes, bring together what belongs together, and don't mention \
+the notes or parts."
+            .into(),
+        excerpts: notes,
     }
 }
 
@@ -496,7 +898,9 @@ fn choose(passages: &[Passage], messages: &[Message], room: usize) -> Vec<usize>
     let question = asked.next().map_or("", |m| m.content.as_str());
     let mut order: Vec<usize> = Vec::new();
 
-    if !BROAD.is_match(question) {
+    if BROAD.is_match(question) && !EVERYTHING.is_match(question) {
+        order.extend(0..passages.len());
+    } else if !EVERYTHING.is_match(question) {
         // Follow-ups such as "and in 2024?" lean on the question before.
         let mut wanted: HashMap<String, f32> = HashMap::new();
         for term in asked.next().map(|m| terms(&m.content)).unwrap_or_default() {
@@ -626,6 +1030,43 @@ mod tests {
     }
 
     #[test]
+    fn other_formats_are_read() {
+        let rtf = br"{\rtf1\ansi{\fonttbl{\f0 Arial;}}{\*\generator X;}\f0 Caf\'e9 \u8364? 5\par Next\tab line \{ok\}}";
+        assert_eq!(
+            read("a.rtf", rtf).unwrap().text,
+            "Café € 5\nNext\tline {ok}"
+        );
+
+        let odt = packed(&[(
+            "content.xml",
+            r#"<o xmlns:t="t" xmlns:b="b"><t:h t:outline-level="2">Plan</t:h><t:p>One<t:s/>two</t:p>
+<t:list><t:list-item><t:p>Item</t:p></t:list-item></t:list><b:table><b:table-row><b:table-cell><t:p>A</t:p></b:table-cell><b:table-cell><t:p>B</t:p></b:table-cell></b:table-row></b:table></o>"#,
+        )]);
+        assert_eq!(
+            read("a.odt", &odt).unwrap().text,
+            "## Plan\n\nOne two\n\n- Item\n\n| A | B |"
+        );
+
+        let page = "<html><head><title>x</title></head><body><h1>Hi &amp; bye</h1><p>A&nbsp;b<br>c</p><ul><li>One</li></ul><script>no</script></body></html>";
+        let text = read("a.html", page.as_bytes()).unwrap().text;
+        assert_eq!(text, "# Hi & bye\n\nA b\nc\n\n- One");
+
+        let epub = packed(&[
+            (
+                "META-INF/container.xml",
+                r#"<c><rootfile full-path="O/p.opf"/></c>"#,
+            ),
+            (
+                "O/p.opf",
+                r#"<p><item id="b" href="2.xhtml"/><item id="a" href="1.xhtml"/><itemref idref="a"/><itemref idref="b"/></p>"#,
+            ),
+            ("O/1.xhtml", "<p>First</p>"),
+            ("O/2.xhtml", "<p>Second</p>"),
+        ]);
+        assert_eq!(read("a.epub", &epub).unwrap().text, "First\n\nSecond");
+    }
+
+    #[test]
     fn workbooks_we_write_can_be_read() {
         let sheet = vec![
             vec![
@@ -660,7 +1101,7 @@ mod tests {
         assert!(read("a.exe", b"MZ\0\0\x01")
             .unwrap_err()
             .contains("isn't a kind"));
-        assert!(read("a.png", b"x").unwrap_err().contains("picture"));
+        assert!(read("a.png", b"x").is_err());
         assert!(read("a.txt", b"  \n").unwrap_err().contains("no text"));
         // Old Windows text files.
         assert_eq!(read("a.txt", b"caf\xe9").unwrap().text, "café");
@@ -738,6 +1179,24 @@ mod tests {
             .collect();
         assert_eq!(pages[0], 1);
         assert!(*pages.last().unwrap() > 40, "{pages:?}");
+    }
+
+    #[test]
+    fn everything_is_read_in_portions() {
+        let messages = asking("List all the deadlines", &long());
+        assert!(needs_everything(&messages));
+        assert!(!needs_everything(&asking("How do I cancel?", "x")));
+        let portions = portions(&messages, 2000);
+        assert!(portions.len() > 3);
+        for page in 1..=60 {
+            assert!(
+                portions
+                    .iter()
+                    .any(|p| p.contains(&format!("[Page {page}]\n"))),
+                "{page}"
+            );
+        }
+        assert!(portions.iter().all(|p| tokens(p) < 2200));
     }
 
     #[test]

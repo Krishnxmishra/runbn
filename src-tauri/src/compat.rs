@@ -223,6 +223,35 @@ pub fn context_for(hw: &Hardware, model: &Installed) -> u64 {
     assess(hw, &model, &variant).context
 }
 
+/// More room than usual if that lets a model read the files of a chat in full, and memory allows.
+/// `loaded` says whether the model is in memory already, so its own share counts as free.
+pub fn context_with_files(hw: &Hardware, model: &Installed, files: usize, loaded: bool) -> u64 {
+    let usual = context_for(hw, model);
+    let need = files as f64 / crate::files::SHARE + crate::files::RESERVED as f64;
+    if need <= usual as f64 {
+        return usual;
+    }
+    let dedicated = hw
+        .best_gpu()
+        .filter(|g| !g.unified)
+        .map_or(0.0, |g| g.vram as f64 - GPU_RESERVE);
+    let own = if loaded { model.size as f64 } else { 0.0 };
+    let ram = (0.5 * hw.ram_total as f64).min(0.8 * (hw.ram_available as f64 + own));
+    // Reading more than this takes minutes without a graphics card. Matching parts are quicker.
+    let (room, longest) = if dedicated > 0.0 {
+        (dedicated, 65_536)
+    } else {
+        (ram, 32_768)
+    };
+    [16_384, 24_576, 32_768, 49_152, 65_536]
+        .into_iter()
+        .filter(|size| *size > usual && *size <= longest.min(model.context))
+        .find(|size| {
+            *size as f64 >= need && runtime_memory(model.size, model.params, *size) <= room
+        })
+        .unwrap_or(usual)
+}
+
 /// Picks the version of a model that suits this computer: the best rating first, then
 /// staying on the graphics card, then quality. Above Q6 the gains are imperceptible, so only tiny models go higher.
 pub fn best_variant<'a>(hw: &Hardware, model: &'a Model) -> Option<(&'a Variant, Fit)> {

@@ -1,6 +1,6 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
 import "katex/dist/katex.min.css";
-import { AppWindow, Check, Copy, FileText, Image, Sheet } from "lucide-react";
+import { AppWindow, Check, Copy, FileText, Image, Presentation, Sheet } from "lucide-react";
 import { createContext, memo, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
@@ -49,6 +49,7 @@ const KINDS = {
   picture: { icon: Image, making: "Drawing your picture…" },
   page: { icon: AppWindow, making: "Building your page…" },
   document: { icon: FileText, making: "Writing your document…" },
+  slides: { icon: Presentation, making: "Making your slides…" },
   table: { icon: Sheet, making: "Filling in your spreadsheet…" },
 };
 

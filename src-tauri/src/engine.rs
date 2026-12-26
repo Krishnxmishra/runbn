@@ -17,9 +17,12 @@ use tokio::process::{Child, Command};
 use tokio::sync::Mutex;
 
 const MAX_SEARCHES: u32 = 2;
+/// More than this would take too long to read in full.
+const MAX_PORTIONS: usize = 16;
 
 struct Running {
     model_id: String,
+    context: u64,
     child: Child,
     address: String,
     key: String,
@@ -35,6 +38,11 @@ pub enum Event {
     Ready,
     /// The files are too long for the model, so it only gets the parts that matter.
     Partial,
+    /// A long file is being read in full, one portion at a time.
+    Portion {
+        part: usize,
+        total: usize,
+    },
     /// The model is looking through runbn's other models.
     Searching,
     /// An image model is at work.
@@ -133,7 +141,7 @@ impl Engine {
         messages: &[Message],
         labels: &[String],
     ) -> Result<String, String> {
-        let (address, key) = self.ensure(library, model, context, || {}).await?;
+        let (address, key, _) = self.ensure(library, model, context, || {}).await?;
         let mut system = system.to_string();
         if !labels.is_empty() {
             system.push_str(&format!(
@@ -209,18 +217,90 @@ impl Engine {
         }
     }
 
-    /// Makes sure `model` is loaded and returns where to reach it.
+    pub async fn is_loaded(&self, id: &str) -> bool {
+        let running = self.running.lock().await;
+        running.as_ref().is_some_and(|r| r.model_id == id)
+    }
+
+    /// Reads files that are too long for one go: portion by portion, keeping notes on what
+    /// matters for the request. Returns `None` if it was stopped or didn't work out.
+    #[allow(clippy::too_many_arguments)]
+    async fn take_notes(
+        &self,
+        turn: u64,
+        address: &str,
+        key: &str,
+        model: &Installed,
+        messages: &[Message],
+        room: usize,
+        emit: &(impl Fn(Event) + Sync),
+    ) -> Option<String> {
+        let portions = files::portions(messages, room);
+        let total = portions.len();
+        if total > MAX_PORTIONS {
+            return None;
+        }
+        let question = &messages.last()?.content;
+        let longest = (room / total).clamp(150, 700);
+        let mut notes = String::from("Your notes on every part of the files, in order:\n");
+        for (i, portion) in portions.iter().enumerate() {
+            emit(Event::Portion { part: i + 1, total });
+            let mut body = json!({
+                "messages": [
+                    { "role": "system", "content": "You read long files part by part and take notes. Write down only what is in the \
+            part you are given: facts, names, numbers, dates and conclusions, with the page or section they are from. Use short bullet points in the \
+            language of the file. No introduction and no closing remark." },
+                    { "role": "user", "content": format!("{portion}\nThis is part {} of {total}. The notes are needed for this request: \
+            {question}\nWrite at most {} words. If nothing here matters for it, write only: Nothing relevant.", i + 1, longest / 2) }
+                ],
+                "temperature": 0.2,
+                "max_tokens": longest
+            });
+            if model.can_think {
+                body["chat_template_kwargs"] = json!({ "enable_thinking": false });
+            }
+            let request = async {
+                let url = format!("{address}/v1/chat/completions");
+                let sent = self.http.post(url).bearer_auth(key).json(&body).send();
+                sent.await.ok()?.json::<Value>().await.ok()
+            };
+            tokio::pin!(request);
+            let value = loop {
+                tokio::select! {
+                    value = &mut request => break value?,
+                    _ = tokio::time::sleep(Duration::from_millis(100)) => if self.is_stopped(turn) {
+                        return None;
+                    }
+                }
+            };
+            let note = value["choices"][0]["message"]["content"].as_str()?.trim();
+            let note = note.rsplit("</think>").next().unwrap_or(note).trim();
+            notes.push_str(&format!("\nPart {} of {total}:\n{note}\n", i + 1));
+        }
+        notes.push('\n');
+        Some(notes)
+    }
+
+    /// Makes sure `model` is loaded with at least this much room for a conversation. Returns
+    /// where to reach it, and how much room it has.
     async fn ensure(
         &self,
         library: &Library,
         model: &Installed,
         context: u64,
         loading: impl Fn(),
-    ) -> Result<(String, String), String> {
+    ) -> Result<(String, String, u64), String> {
         let mut slot = self.running.lock().await;
         if let Some(current) = slot.as_mut() {
-            if current.model_id == model.id && matches!(current.child.try_wait(), Ok(None)) {
-                return Ok((current.address.clone(), current.key.clone()));
+            if current.model_id == model.id
+                && current.context >= context
+                && matches!(current.child.try_wait(), Ok(None))
+            {
+                return Ok((
+                    current.address.clone(),
+                    current.key.clone(),
+                    current.context,
+                ));
             }
         }
         loading();
@@ -233,7 +313,7 @@ impl Engine {
             Ok(running) => running,
             Err(_) => self.launch(model, &weights, context, false).await?,
         };
-        let reach = (running.address.clone(), running.key.clone());
+        let reach = (running.address.clone(), running.key.clone(), context);
         *slot = Some(running);
         Ok(reach)
     }
@@ -306,6 +386,7 @@ impl Engine {
         }
         Ok(Running {
             model_id: model.id.clone(),
+            context,
             child,
             address,
             key,
@@ -328,7 +409,7 @@ impl Engine {
     ) -> Result<Option<String>, String> {
         let stopped = || self.is_stopped(turn);
 
-        let (address, key) = self
+        let (address, key, context) = self
             .ensure(library, model, context, || emit(Event::Loading))
             .await?;
         if stopped() {
@@ -364,9 +445,22 @@ impl Engine {
         let mut tools = briefing.can_use_tools && messages.iter().all(|m| m.files.is_empty());
         let mut searches = 0;
         // The rest is for the instructions, the conversation and the answer.
-        let mut room = (context.saturating_sub(1700) as f64 * 0.6) as usize;
+        let mut room = (context.saturating_sub(files::RESERVED) as f64 * files::SHARE) as usize;
         let mut reading = files::prepare(&messages, room);
         let has_files = !reading.system.is_empty();
+        let mut read_all = false;
+        if !reading.excerpts.is_empty() && files::needs_everything(&messages) {
+            let notes = self.take_notes(turn, &address, &key, model, &messages, room, &emit);
+            if let Some(notes) = notes.await {
+                read_all = true;
+                reading = files::from_notes(notes);
+                emit(Event::Ready);
+            }
+            if stopped() {
+                emit(Event::Done { truncated: false });
+                return Ok(None);
+            }
+        }
         // How many of the oldest messages no longer fit.
         let mut forgotten = 0;
         let mut told = false;
@@ -375,7 +469,7 @@ impl Engine {
         let mut grammar = documents::grammar(reminder).filter(|_| !think);
 
         loop {
-            if !told && !reading.excerpts.is_empty() {
+            if !told && !read_all && !reading.excerpts.is_empty() {
                 told = true;
                 emit(Event::Partial);
             }
@@ -431,6 +525,7 @@ impl Engine {
                     // Too long for the model's memory: forget the oldest exchange and try again.
                     if history.len() - forgotten <= 2 && has_files && room > 400 {
                         room /= 2;
+                        read_all = false;
                         reading = files::prepare(&messages, room);
                         continue;
                     }

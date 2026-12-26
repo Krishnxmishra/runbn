@@ -144,7 +144,7 @@ pub fn save_new(folder: &Path, name: &str, content: &[u8]) -> Result<String, Str
     } else {
         stem.trim()
     };
-    let extension = ["svg", "png", "docx", "pdf", "xlsx"]
+    let extension = ["svg", "png", "docx", "pdf", "xlsx", "pptx", "md", "csv"]
         .into_iter()
         .find(|e| *e == extension)
         .unwrap_or("html");

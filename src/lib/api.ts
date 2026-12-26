@@ -104,7 +104,10 @@ export interface Message {
 }
 
 /** The kinds of file someone can ask for by name. */
-export type FileFormat = "pdf" | "word" | "excel";
+export type FileFormat = "pdf" | "word" | "excel" | "powerpoint";
+
+/** The size of a PDF page. */
+export type Paper = "a4" | "letter" | "slides";
 
 export interface Conversation {
   id: string;
@@ -141,6 +144,7 @@ export type ReplyEvent =
   | { type: "ready" }
   | { type: "searching" }
   | { type: "partial" }
+  | { type: "portion"; part: number; total: number }
   | { type: "painting"; model: string; step: number; total: number }
   | { type: "picture"; picture: Picture }
   | { type: "thinking"; text: string }
@@ -154,9 +158,9 @@ export const makesPictures = (model: { categories: Category[] }) => model.catego
 export const pictureUrl = (file: string) => convertFileSrc(file, "picture");
 
 /** Sends a file as it is. Headers only carry plain letters, so the name is escaped. */
-function sendFile<T>(command: string, name: string, bytes: Uint8Array) {
+function sendFile<T>(command: string, name: string, bytes: Uint8Array, headers: Record<string, string> = {}) {
   const plain = JSON.stringify(name).replace(/[^ -~]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
-  return invoke<T>(command, bytes, { headers: { name: plain } });
+  return invoke<T>(command, bytes, { headers: { name: plain, ...headers } });
 }
 
 export const api = {
@@ -178,9 +182,12 @@ export const api = {
   saveArtifact: (name: string, content: string) => invoke<string>("save_artifact", { name, content }),
   savePicture: (file: string, name: string) => invoke<string>("save_picture", { file, name }),
   readDocument: (name: string, bytes: Uint8Array) => sendFile<Attachment>("read_document", name, bytes),
+  /** Recognises the text on scanned pages of a PDF. */
+  readScans: (name: string, bytes: Uint8Array, pages: number[]) => sendFile<string[]>("read_scans", name, bytes, { pages: JSON.stringify(pages) }),
+  onScanned: (handler: (done: number, total: number) => void) => listen<[number, number]>("scanned", (event) => handler(...event.payload)),
   saveDocument: (name: string, bytes: Uint8Array) => sendFile<string>("save_document", name, bytes),
   saveWorkbook: (name: string, rows: Cell[][]) => invoke<string>("save_workbook", { name, rows }),
-  savePdf: (name: string, html: string, letter: boolean) => invoke<string>("save_pdf", { name, html, letter }),
+  savePdf: (name: string, html: string, paper: Paper) => invoke<string>("save_pdf", { name, html, paper }),
   openSaved: (name: string, folder: boolean) => invoke<void>("open_saved", { name, folder }),
   stop: () => invoke<void>("stop_reply"),
   send(modelId: string, messages: Message[], think: boolean, onEvent: (event: ReplyEvent) => void) {

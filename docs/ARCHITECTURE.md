@@ -11,6 +11,7 @@ Rust backend (src-tauri/src/)
    ├─ engine.rs     starts llama.cpp and streams replies
    ├─ assistant.rs  what models are told about runbn, and their tools
    ├─ files.rs      text from added files, and which parts a model gets
+   ├─ scan.rs       text in photos and scanned pages, recognised by Windows
    ├─ documents.rs  spotting requests for files, Excel and PDF output
    ├─ images.rs     image models, spotting picture requests, painting
    ├─ mcp.rs        `runbn mcp`, the process coding apps start
@@ -27,9 +28,9 @@ Rust backend (src-tauri/src/)
 
 A picture request reaches the image model in one of three ways: the wording is plainly a request in English (`images::request`), a chat model of 1.5B or more calls the `create_picture` tool, or the user picked the image model in the menu. If no image model is installed, runbn suggests one with an Install button.
 
-**Reading files.** Only the text of a file is kept, inside the conversation. PDFs are read by pdf.js in the window (`src/lib/pdf.ts`), everything else in `files.rs`. If all files of a chat fit into the room a model has, they go right in front of the message they were added to, so that even "solve" is understood. Otherwise the text is split into passages, and the ones that match the question best (BM25) go in front of it. Broad requests such as "summarise this" get passages spread over the whole file.
+**Reading files.** Only the text of a file is kept, inside the conversation. PDFs are read by pdf.js in the window (`src/lib/pdf.ts`), everything else in `files.rs`. If all files of a chat fit into the room a model has, they go right in front of the message they were added to, so that even "solve" is understood. Otherwise the text is split into passages, and the ones that match the question best (BM25) go in front of it. Requests that need all of it, such as a summary, are answered from notes the model takes portion by portion (`Engine::take_notes`), up to 16 portions. A model gets up to 32K tokens of context for long files, or 64K with a graphics card, if memory allows. PDF pages without text are rendered and recognised by Windows (`scan.rs`).
 
-**Making files.** Models write documents as Markdown and tables as CSV, in a code block that opens in the side panel. `documents::reminder` recognises requests in English and a grammar then holds the model to that format, because small models forget it. Word files are built in `src/lib/word.ts`, Excel files in `documents.rs`, and PDFs by printing the preview in a hidden window. Formulas are only written to Excel if runbn could work them out itself, which keeps out ones that reach the internet.
+**Making files.** Models write documents and slides as Markdown and tables as CSV, in a code block that opens in the side panel. `documents::reminder` recognises requests in English and a grammar then holds the model to that format, because small models forget it. Word files are built in `src/lib/word.ts`, PowerPoint files in `src/lib/powerpoint.ts`, Excel files in `documents.rs`, and PDFs by printing the preview in a hidden window. Formulas are only written to Excel if runbn could work them out itself, which keeps out ones that reach the internet.
 
 **Connecting other apps.** Coding apps start `runbn.exe mcp`, which speaks MCP over stdin and stdout and passes each call to the open app on `127.0.0.1`, using a random port and key from `connect.json`. There is only one engine, so chats and jobs share it, and jobs wait while the user is chatting or a picture is being made. Jobs read `.csv`, `.tsv`, `.jsonl` and `.txt` files and always write a new file. Labels are enforced with a grammar. A job doesn't resume if runbn is closed, but finished rows are kept.
 
@@ -51,7 +52,7 @@ A picture request reaches the image model in one of three ways: the wording is p
 - Models can draw pictures and animations as code (SVG and HTML), shown in a sandboxed panel. Photos and artwork need an image model.
 - Image models make square pictures from text only: 1024 px with a graphics card, 768 px on integrated graphics, 512 px without either. They can't edit pictures. A follow-up such as "make it darker" makes a new picture from the combined description.
 - Chat models can't look at pictures.
-- Scanned PDFs, pictures and old Office formats (.doc, .ppt) can't be read. PowerPoint files can't be made.
+- Old Office formats (.doc, .ppt) can't be read. Text recognition only knows the languages installed in Windows, and struggles with formulas and handwriting.
 - The smallest chat models only hand over picture requests written in English.
 - Speed is estimated from typical hardware, not measured on the PC.
 - Releases are unsigned, so Windows SmartScreen shows a warning.

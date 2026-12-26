@@ -31,6 +31,10 @@ static DESTINATION: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)\b(?:as|in|into|to)\s+(?:an?\s+)?(?:(excel|xlsx|csv|spreadsheet)|pdf|docx|word(?:\s+(?:file|doc|document|format))?\s*(?:$|[.,!?]|please\b|and\b))").unwrap()
 });
 
+static PRESENT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?is)\b(?:write|make|create|draft|generate|prepare|produce|build|design|turn|convert|put|save|export|give me|need|want|summari[sz]e|explain)\b(.{0,80}?)\b(?:presentation|power ?point|pptx?|slides|slide ?deck|pitch ?deck)\b").unwrap()
+});
+
 /// Questions about files, unlike "explain volcanoes as a PDF".
 static HOW: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)^\W*(what|why|when|where|who|which|is|are|does|do|did|don't|should)\b|\bhow (to|do|does|can|could|would|should)\b|^\W*how\b").unwrap()
@@ -43,9 +47,10 @@ pub enum Format {
     Pdf,
     Word,
     Excel,
+    PowerPoint,
 }
 
-static FORMATS: LazyLock<[(Format, Regex); 3]> = LazyLock::new(|| {
+static FORMATS: LazyLock<[(Format, Regex); 4]> = LazyLock::new(|| {
     [
         (Format::Pdf, r"(?i)\bpdf\b"),
         (
@@ -53,6 +58,10 @@ static FORMATS: LazyLock<[(Format, Regex); 3]> = LazyLock::new(|| {
             r"(?i)\b(?:docx?|word (?:file|doc|document|format)|(?:as|in|into|to) word)\b",
         ),
         (Format::Excel, r"(?i)\b(?:excel|xlsx|spreadsheet)\b"),
+        (
+            Format::PowerPoint,
+            r"(?i)\b(?:power ?points?|pptx?|presentation|slides?|slide ?deck)\b",
+        ),
     ]
     .map(|(format, pattern)| (format, Regex::new(pattern).unwrap()))
 });
@@ -69,7 +78,7 @@ fn named(text: &str) -> Option<Format> {
 const HANDING_OVER: &str = " a an the it this that these those them me my i we us you your to in into as of for and with on \
 can could would will please pls plz ok okay now just also hey hi thanks thank so then \
 make create generate convert turn put save export send give get have download prepare produce provide share want need like let \
-pdf word docx doc excel xlsx spreadsheet file files document format version copy form \
+pdf word docx doc excel xlsx spreadsheet powerpoint pptx ppt presentation slides file files document format version copy form \
 above answer response reply text message output last previous whole entire same again back directly here ";
 
 /// Verbs people mistype, and real words that only look like a typo of one.
@@ -137,7 +146,7 @@ fn hand_over(text: &str) -> Option<Format> {
 /// so nothing gets lost, reworded or refused. Returns the answer to show, with the file in it.
 pub fn ready_made(messages: &[Message]) -> Option<(Format, String)> {
     static BLOCK: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?m)^`{3,}(document|csv)\b").unwrap());
+        LazyLock::new(|| Regex::new(r"(?m)^`{3,}(document|csv|slides)\b").unwrap());
     let (last, earlier) = messages.split_last()?;
     if !last.files.is_empty() {
         return None;
@@ -165,17 +174,40 @@ pub fn ready_made(messages: &[Message]) -> Option<(Format, String)> {
         }
         return match (block.as_deref(), format) {
             // Only a table can become a spreadsheet by itself, and a table is no Word file.
-            (Some("csv"), Format::Word) | (Some("document") | None, Format::Excel) => None,
+            (Some("csv" | "slides"), Format::Word)
+            | (Some("document" | "slides") | None, Format::Excel)
+            | (Some("document" | "csv") | None, Format::PowerPoint) => None,
             (Some(_), _) => Some((format, text.into())),
             (None, _) => {
                 // Longer marks than any inside, so code in the answer doesn't end the document.
                 let longest = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
                 let marks = "`".repeat(longest.max(7) + 1);
-                Some((format, format!("{marks}document\n{text}\n{marks}")))
+                let title = (!text.starts_with('#'))
+                    .then(|| title_from(earlier[..before].last()?))
+                    .flatten()
+                    .map(|title| format!("# {title}\n\n"))
+                    .unwrap_or_default();
+                Some((format, format!("{marks}document\n{title}{text}\n{marks}")))
             }
         };
     }
     None
+}
+
+/// "Explain in detail how rainbows form" makes a document called "How rainbows form".
+fn title_from(question: &Message) -> Option<String> {
+    static OPENING: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^\W*(?:(?:please|hey|hi|ok|can you|could you|i want you to)[\s,]+)*(?:(?:explain|describe|tell me|write|summari[sz]e|show me|teach me)\s+(?:to me\s+|me\s+)?(?:in detail\s+|briefly\s+|simply\s+)?(?:about\s+)?)?").unwrap()
+    });
+    let text = question.content.trim();
+    if question.role != "user" || text.contains('\n') || text.chars().count() > 100 {
+        return None;
+    }
+    let title = OPENING.replace(text, "");
+    let title = title.trim().trim_end_matches(['.', '!']);
+    let mut letters = title.chars();
+    let first = letters.next()?;
+    (title.len() > 3).then(|| format!("{}{}", first.to_uppercase(), letters.as_str()))
 }
 
 /// The file to save by itself once the model has written it, if one was asked for by name.
@@ -188,11 +220,17 @@ pub fn wanted(messages: &[Message]) -> Option<Format> {
                 "pdf" => Format::Pdf,
                 "docx" => Format::Word,
                 "xlsx" => Format::Excel,
+                "pptx" => Format::PowerPoint,
                 _ => return None,
             })
         }),
-        TABLE => named(&without_typos(&last.content)).filter(|f| *f != Format::Word),
-        _ => named(&without_typos(&last.content)).filter(|f| *f != Format::Excel),
+        TABLE => named(&without_typos(&last.content))
+            .filter(|f| matches!(f, Format::Excel | Format::Pdf)),
+        SLIDES => named(&without_typos(&last.content))
+            .filter(|f| matches!(f, Format::PowerPoint | Format::Pdf)),
+        _ => {
+            named(&without_typos(&last.content)).filter(|f| matches!(f, Format::Word | Format::Pdf))
+        }
     }
 }
 
@@ -201,6 +239,11 @@ starts with a # title. You can do this, runbn turns the block into a Word or PDF
 const TABLE: &str = "\n\n(Make it as a file: your reply is one ```csv code block, which runbn turns into an Excel file. Column names go in \
 the first row, and every row has the same number of columns. Fill in sensible example values if none were given. Write plain \
 numbers such as 1200, and work out totals with formulas such as =SUM(B2:B5). Keep it clear: one thing per row, few columns, totals in the last row.)";
+
+const SLIDES: &str = "\n\n(Make it as a presentation: your reply is one ```slides code block, which runbn turns into a PowerPoint file. \
+Every slide starts with its title on a line such as # Why it matters, followed by 3 to 5 short points that each start with a dash. Give \
+real content, not placeholders. The first slide has the title and one line under it. Unless the user says how many, make 6 to 8 slides. \
+Speaker notes go on a line that starts with >.)";
 
 /// Holds a model to the format of a file: a title and text, or rows of a table, and nothing else.
 pub fn grammar(reminder: &str) -> Option<&'static str> {
@@ -213,6 +256,15 @@ text ::= ([^`] | "`" [^`] | "``" [^`])+"##,
             r##"root ::= "```csv\n" row row{1,200} "```"
 row ::= [^#`\n] [^`\n]* "\n""##,
         ),
+        SLIDES => Some(
+            r##"root ::= "```slides\n" opening slide{2,40} "```"
+opening ::= "# " title "\n" "\n"? [^->#|`\n] [^`\n]* "\n" note? "\n"?
+slide ::= "# " title "\n" "\n"? (point{3,7} | row{3,12}) note? "\n"?
+title ::= [^\n`]+
+point ::= ("- " | "  - ") [^`\n]+ "\n"
+row ::= "|" [^`\n]+ "\n"
+note ::= "\n"? "> " [^`\n]+ "\n""##,
+        ),
         _ => None,
     }
 }
@@ -224,6 +276,16 @@ pub fn reminder(messages: &[Message]) -> Option<&'static str> {
     let (last, earlier) = messages.split_last()?;
     let text = without_typos(last.content.trim());
     let text = text.as_str();
+    if text.len() <= 2000 && !HOW.is_match(text) {
+        if let Some(found) = PRESENT.captures(text) {
+            if found[1].ends_with(" into ")
+                || INTO.is_match(&found[1])
+                || !ABOUT.is_match(&found[1])
+            {
+                return Some(SLIDES);
+            }
+        }
+    }
     if text.len() <= 300 && !HOW.is_match(text) {
         if let Some(found) = DESTINATION.captures(text) {
             return Some(if found.get(1).is_some() {
@@ -247,7 +309,9 @@ pub fn reminder(messages: &[Message]) -> Option<&'static str> {
         }
     }
     let previous = &earlier.last()?.content;
-    let made_file = previous.contains("```document") || previous.contains("```csv");
+    let made_file = ["```document", "```csv", "```slides"]
+        .iter()
+        .any(|mark| previous.contains(mark));
     (made_file && CHANGE.is_match(text)).then_some(CHANGED)
 }
 
@@ -338,9 +402,17 @@ pub fn workbook(rows: &[Vec<Cell>]) -> Result<Vec<u8>, String> {
     book.save_to_buffer().map_err(failed)
 }
 
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+pub enum Paper {
+    A4,
+    Letter,
+    Slides,
+}
+
 /// Prints a page to PDF in a window nobody sees.
 #[cfg(windows)]
-pub async fn pdf(app: &tauri::AppHandle, address: &str, letter: bool) -> Result<Vec<u8>, String> {
+pub async fn pdf(app: &tauri::AppHandle, address: &str, paper: Paper) -> Result<Vec<u8>, String> {
     use std::sync::{Arc, Mutex};
     use tauri::webview::PageLoadEvent;
     use tauri::{WebviewUrl, WebviewWindowBuilder};
@@ -379,7 +451,7 @@ pub async fn pdf(app: &tauri::AppHandle, address: &str, letter: bool) -> Result<
         window
             .with_webview(move |webview| {
                 let report = done.clone();
-                if unsafe { print(&webview, &target, letter, report) }.is_err() {
+                if unsafe { print(&webview, &target, paper, report) }.is_err() {
                     if let Some(done) = done.lock().unwrap().take() {
                         let _ = done.send(false);
                     }
@@ -406,7 +478,7 @@ type Report = std::sync::Arc<std::sync::Mutex<Option<tokio::sync::oneshot::Sende
 unsafe fn print(
     webview: &tauri::webview::PlatformWebview,
     target: &windows_core::HSTRING,
-    letter: bool,
+    paper: Paper,
     report: Report,
 ) -> windows_core::Result<()> {
     use webview2_com::Microsoft::Web::WebView2::Win32::*;
@@ -415,13 +487,17 @@ unsafe fn print(
         .environment()
         .cast::<ICoreWebView2Environment6>()?
         .CreatePrintSettings()?;
-    let (width, height) = if letter { (8.5, 11.0) } else { (8.27, 11.69) };
+    let (width, height, margins) = match paper {
+        Paper::A4 => (8.27, 11.69, 0.9),
+        Paper::Letter => (8.5, 11.0, 0.9),
+        Paper::Slides => (13.333, 7.5, 0.0),
+    };
     settings.SetPageWidth(width)?;
     settings.SetPageHeight(height)?;
-    settings.SetMarginTop(0.9)?;
-    settings.SetMarginBottom(0.9)?;
-    settings.SetMarginLeft(0.95)?;
-    settings.SetMarginRight(0.95)?;
+    settings.SetMarginTop(margins)?;
+    settings.SetMarginBottom(margins)?;
+    settings.SetMarginLeft(margins)?;
+    settings.SetMarginRight(margins)?;
     settings.SetShouldPrintBackgrounds(true)?;
     let finished = webview2_com::PrintToPdfCompletedHandler::create(Box::new(move |error, ok| {
         if let Some(done) = report.lock().unwrap().take() {
@@ -437,7 +513,7 @@ unsafe fn print(
 }
 
 #[cfg(not(windows))]
-pub async fn pdf(_: &tauri::AppHandle, _: &str, _: bool) -> Result<Vec<u8>, String> {
+pub async fn pdf(_: &tauri::AppHandle, _: &str, _: Paper) -> Result<Vec<u8>, String> {
     Err("Saving as PDF only works on Windows so far. Save it as Word instead.".into())
 }
 
@@ -479,6 +555,42 @@ mod tests {
         let chat = |text: &str| [earlier.clone(), Message::new("user", text)];
         assert_eq!(reminder(&chat("Make it shorter")), Some(CHANGED));
         assert_eq!(reminder(&chat("Thank you!")), None);
+    }
+
+    #[test]
+    fn presentations_are_recognised() {
+        let kind = |text: &str| reminder(&[Message::new("user", text)]);
+        for text in [
+            "Make a presentation about volcanoes",
+            "create a 5 slide powerpoint on coffee",
+            "turn this into slides",
+            "I need a pitch deck for my startup",
+            "Make a presentation about tea as a pdf",
+        ] {
+            assert_eq!(kind(text), Some(SLIDES), "{text}");
+        }
+        for text in [
+            "How do I make a powerpoint?",
+            "Write an email about the presentation",
+            "What is on the slides?",
+        ] {
+            assert_ne!(kind(text), Some(SLIDES), "{text}");
+        }
+        let format = |text: &str| wanted(&[Message::new("user", text)]);
+        assert_eq!(
+            format("Make a presentation about tea"),
+            Some(Format::PowerPoint)
+        );
+        assert_eq!(
+            format("Make a presentation about tea as a pdf"),
+            Some(Format::Pdf)
+        );
+        let slides = [
+            Message::new("user", "tea"),
+            Message::new("assistant", "```slides\n# Tea\n- Green\n```"),
+            Message::new("user", "give me that as a pdf"),
+        ];
+        assert_eq!(ready_made(&slides).unwrap().0, Format::Pdf);
     }
 
     #[test]
@@ -525,6 +637,30 @@ mod tests {
             assert_eq!(ready_made(&chat(text)), None, "{text}");
         }
         assert_eq!(ready_made(&[Message::new("user", "make a pdf")]), None);
+    }
+
+    #[test]
+    fn untitled_answers_are_named_after_the_question() {
+        let title = |question: &str| {
+            let chat = [
+                Message::new("user", question),
+                Message::new("assistant", "Light bends."),
+                Message::new("user", "as a pdf"),
+            ];
+            ready_made(&chat)
+                .unwrap()
+                .1
+                .lines()
+                .nth(1)
+                .unwrap()
+                .to_string()
+        };
+        assert_eq!(
+            title("Explain in detail how rainbows form"),
+            "# How rainbows form"
+        );
+        assert_eq!(title("what is quantization?"), "# What is quantization?");
+        assert_eq!(title("one\ntwo"), "Light bends.");
     }
 
     #[test]

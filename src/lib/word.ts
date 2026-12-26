@@ -1,6 +1,6 @@
 import {
-  AlignmentType, BorderStyle, Document, ExternalHyperlink, HeadingLevel, LevelFormat, Math as Formula, MathFraction, MathRadical, MathRun,
-  MathSubScript, MathSubSuperScript, MathSuperScript, Packer, Paragraph, Table, TableCell, TableRow, TextRun, WidthType,
+  AlignmentType, BorderStyle, Document, ExternalHyperlink, Footer, HeadingLevel, LevelFormat, Math as Formula, MathFraction, MathRadical, MathRun,
+  MathSubScript, MathSubSuperScript, MathSuperScript, Packer, PageNumber, Paragraph, Table, TableCell, TableRow, TextRun, WidthType,
   type IParagraphOptions, type IRunOptions, type MathComponent, type ParagraphChild,
 } from "docx";
 import katex from "katex";
@@ -117,7 +117,15 @@ export async function wordFile(markdown: string, title: string, letter: boolean)
         levels: LEVELS.map((level) => ({ level, start, format: LevelFormat.DECIMAL, text: `%${level + 1}.`, alignment: AlignmentType.LEFT, style: indent(level) })),
       })),
     },
-    sections: [{ properties: { page: { size: letter ? { width: 12240, height: 15840 } : { width: 11906, height: 16838 } } }, children }],
+    sections: [
+      {
+        properties: { page: { size: letter ? { width: 12240, height: 15840 } : { width: 11906, height: 16838 } } },
+        footers: {
+          default: new Footer({ children: [new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ children: [PageNumber.CURRENT], size: 18, color: "8A8A92" })] })] }),
+        },
+        children,
+      },
+    ],
   });
   return new Uint8Array(await (await Packer.toBlob(file)).arrayBuffer());
 }

@@ -1,5 +1,5 @@
 export interface Artifact {
-  kind: "picture" | "page" | "document" | "table";
+  kind: "picture" | "page" | "document" | "table" | "slides";
   title: string;
   code: string;
 }
@@ -14,16 +14,25 @@ export function asArtifact(language: string, code: string): Artifact | null {
   // Smaller models often call a document Markdown.
   const written = ["markdown", "md"].includes(language) && /^#\s/.test(source) && source.length > 300;
   if (DOCUMENT.includes(language) || written) return asDocument(source);
+  if (SLIDES.includes(language)) return { kind: "slides", title: headingIn(source) || "Presentation", code: source };
   if (TABLE.includes(language)) return { kind: "table", title: "Spreadsheet", code: source };
   return null;
 }
 
 const DOCUMENT = ["document", "doc", "docx", "word", "pdf"];
+const SLIDES = ["slides", "slide", "presentation", "powerpoint", "pptx"];
 const TABLE = ["csv", "tsv", "excel", "xlsx", "spreadsheet"];
 
 export function asDocument(source: string): Artifact {
-  const heading = /^#{1,3}\s+(.+)$/m.exec(source)?.[1].replace(/[*_`]/g, "").trim();
-  return { kind: "document", title: heading?.slice(0, 80) || "Document", code: source };
+  return { kind: "document", title: headingIn(source) || "Document", code: source };
+}
+
+const headingIn = (source: string) => /^#{1,3}\s+(.+)$/m.exec(source)?.[1].replace(/[*_`]/g, "").trim().slice(0, 80);
+
+/** The same thing after its text was edited. */
+export function edited(artifact: Artifact, code: string): Artifact {
+  const title = artifact.kind === "document" || artifact.kind === "slides" ? headingIn(code) : undefined;
+  return { ...artifact, code, title: title || artifact.title };
 }
 
 /**
@@ -52,11 +61,11 @@ export function widenDocuments(text: string): string {
   return lines.join("\n");
 }
 
-/** The finished document or table in an answer. */
+/** The finished document, table or presentation in an answer. */
 export function artifactIn(text: string): Artifact | null {
   for (const [, , language, code] of widenDocuments(withoutFileMarks(text)).matchAll(/^(`{3,})([\w+#-]*)[ \t]*\n([\s\S]*?)\n\1[ \t]*$/gm)) {
     const artifact = asArtifact(language.toLowerCase(), code);
-    if (artifact?.kind === "document" || artifact?.kind === "table") return artifact;
+    if (artifact && ["document", "table", "slides"].includes(artifact.kind)) return artifact;
   }
   return null;
 }
@@ -76,6 +85,7 @@ function titleOf(source: string) {
 export async function pageFor({ kind, code }: Artifact): Promise<string> {
   if (kind === "page") return code;
   if (kind === "document") return (await import("./page")).documentPage(code);
+  if (kind === "slides") return (await import("./page")).slidesPage(code);
   if (kind === "table") return (await import("./page")).tablePage(code);
   const svg = code.slice(code.search(/<svg[\s>]/i));
   return `<!doctype html><meta charset="utf-8"><style>html,body{height:100%;margin:0;background:#fff}body{display:grid;place-items:center;padding:24px;box-sizing:border-box}svg{max-width:100%;max-height:100%;width:100%;height:100%}</style>${svg}`;

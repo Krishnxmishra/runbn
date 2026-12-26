@@ -197,6 +197,7 @@ function Composer({ onSend, busy }: { onSend: (text: string, think: boolean, fil
   const { model, setNotice } = useApp();
   const [files, setFiles] = useState<Attachment[]>([]);
   const [reading, setReading] = useState(0);
+  const [scan, setScan] = useState<[number, number] | null>(null);
   const [dragging, setDragging] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
   const takesFiles = !!model && !makesPictures(model);
@@ -217,11 +218,12 @@ function Composer({ onSend, busy }: { onSend: (text: string, think: boolean, fil
     setReading((n) => n + 1);
     for (const file of chosen) {
       try {
-        const read = await readFile(file);
+        const read = await readFile(file, (done, total) => setScan([done, total]));
         setFiles((now) => [...now.filter((f) => f.name !== read.name), read]);
       } catch (error) {
         setNotice(error instanceof Error ? error.message : String(error));
       }
+      setScan(null);
     }
     setReading((n) => n - 1);
     input.current?.focus();
@@ -276,7 +278,7 @@ function Composer({ onSend, busy }: { onSend: (text: string, think: boolean, fil
           ))}
           {reading > 0 && (
             <span role="status" className="px-1 text-sm text-muted">
-              Reading your file…
+              {scan ? `Recognising the text on scanned pages, ${scan[0]} of ${scan[1]}…` : "Reading your file…"}
             </span>
           )}
         </div>
@@ -361,7 +363,8 @@ export function Chat({ chatId }: { chatId: string | null }) {
   const messages = chat?.messages ?? [];
   const phase = reply && reply.chatId === chatId ? reply.phase : undefined;
   const error = replyError && replyError.chatId === chatId ? replyError.text : null;
-  const waiting = phase && PHASES[phase];
+  const portion = phase === "reading" ? reply?.portion : undefined;
+  const waiting = portion ? `Reading all of it, part ${portion.part} of ${portion.total}…` : phase && PHASES[phase];
   const painting = phase === "painting" ? reply?.painting : undefined;
   const painter = !!model && makesPictures(model);
 

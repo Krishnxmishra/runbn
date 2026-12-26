@@ -115,7 +115,7 @@ fn steps(id: &str) -> u32 {
 // ---------- Spotting requests ----------
 
 static NOT_A_PICTURE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\b(svg|html|css|code|animat\w*|game|web ?(site|page)|charts?|graphs?|diagrams?|flowcharts?|prompts?|explain|describe|how|what|which|why|model|models|conclusions?|documents?|docx?|word file|pdf|excel|xlsx|spreadsheets?|letter|contract|report|essay|cv|resume|invoice)\b").unwrap()
+    Regex::new(r"(?i)\b(svg|html|css|code|animat\w*|game|web ?(site|page)|charts?|graphs?|diagrams?|flowcharts?|prompts?|explain|describe|how|what|which|why|model|models|conclusions?|documents?|docx?|word file|pdf|excel|xlsx|spreadsheets?|letter|contract|report|essay|cv|resume|invoice|presentations?|slides?|powerpoint|pptx)\b").unwrap()
 });
 static PICTURE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?is)\b(?:generate|create|make|draw|paint|design|render|produce|show me|give me|want|need|imagine)\b.{0,40}?\b((?:image|picture|photo(?:graph)?|pic|portrait|wallpaper|painting|illustration|artwork|poster|drawing)s?)\b(.*)").unwrap()

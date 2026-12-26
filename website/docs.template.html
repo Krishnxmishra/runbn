@@ -77,17 +77,18 @@
 <h3>Ask about a file</h3>
 <p>Click the paperclip under the message box, or drop files anywhere in the window. Then ask your question. The files are read on your PC and aren't sent anywhere.</p>
 <ul>
-  <li>runbn reads PDF, Word (.docx), Excel, PowerPoint (.pptx) and text files up to 50 MB.</li>
-  <li>If a file is too long for the model to read at once, it gets the parts that match your question, and runbn tells you so. Specific questions work best then.</li>
-  <li>Scanned PDFs and photos can't be read, because the models only understand text.</li>
+  <li>runbn reads PDF, Word (.docx), Excel, PowerPoint (.pptx), OpenDocument, RTF, e-books (.epub), web pages, code and text files up to 50 MB.</li>
+  <li>It also reads the text in photos, screenshots and scanned PDFs, using the text recognition built into Windows. It can mix up a character, so check important numbers. Models can't see what else is in a picture.</li>
+  <li>If a file is too long for the model to read at once, it gets the parts that match your question, and runbn tells you so. For a summary or a complete list, it reads the whole file part by part. That can take a few minutes, and extremely long files are still read in parts only.</li>
+  <li>Old .doc and .ppt files can't be read. Save them as .docx, .pptx or PDF first.</li>
 </ul>
 <h3>Make a file</h3>
 <ol>
-  <li>Ask for one, such as “Write a letter to my landlord as a Word document” or “Make a monthly budget spreadsheet”.</li>
-  <li>It opens beside the chat. Ask for changes until it's right.</li>
-  <li>Click <strong>Word</strong>, <strong>PDF</strong> or <strong>Excel</strong> to save it to your Downloads folder.</li>
+  <li>Ask for one, such as “Write a letter to my landlord as a Word document”, “Make a monthly budget spreadsheet” or “Make a presentation about coffee”.</li>
+  <li>It opens beside the chat. Ask for changes, or click <strong>Edit</strong> and change it yourself.</li>
+  <li>Click <strong>Save</strong> and choose Word, PDF, Excel, PowerPoint or another format. If you name the format when you ask, runbn saves it to your Downloads folder by itself.</li>
 </ol>
-<p>To save any longer answer as Word or PDF, click <strong>Open as document</strong> under it. Always check numbers and facts, especially from small models.</p>
+<p>To save an answer you already have, say “give me that as a PDF” or “as a Word file”, or click <strong>Open as document</strong> under it. Always check numbers and facts, especially from small models.</p>
 </section>
 
 <section id="pictures">
@@ -175,6 +176,14 @@
 <section id="versions">
 <h2>Version history</h2>
 <p>The version you have is at the bottom of the sidebar. Every installer is on the <a href="{{REPO}}/releases">releases page</a>.</p>
+<h3>0.2.2 <span class="fine">25 December 2026</span></h3>
+<ul>
+  <li>Make presentations and save them as PowerPoint.</li>
+  <li>Read scanned PDFs, photos, e-books and more kinds of files.</li>
+  <li>Summaries read long files in full.</li>
+  <li>Edit documents beside the chat.</li>
+  <li>Say “give me that as a PDF” and runbn saves the file.</li>
+</ul>
 <h3>0.2.0 <span class="fine">25 December 2026</span></h3>
 <ul>
   <li>Add PDF, Word, Excel, PowerPoint and text files to a chat.</li>

@@ -1,3 +1,4 @@
+import { api } from "./api";
 import { getDocument, GlobalWorkerOptions } from "pdfjs-dist";
 import worker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 
@@ -15,14 +16,18 @@ class LocalFiles {
 }
 
 const MAX_TEXT = 2_000_000;
+/** Recognising a page takes up to a second. */
+const MAX_SCANS = 200;
 
-/** The text of a PDF with its page numbers. */
-export async function readPdf(name: string, data: Uint8Array): Promise<{ text: string; cut: boolean }> {
-  const task = getDocument({ data, BinaryDataFactory: LocalFiles, cMapUrl: "cmaps/", useWorkerFetch: false, disableFontFace: true, stopAtErrors: false });
+/** The text of a PDF with its page numbers. Pages without text are scans, which Windows can recognise. */
+export async function readPdf(name: string, data: Uint8Array, onScan: (done: number, total: number) => void): Promise<{ text: string; cut: boolean }> {
+  // The reader takes over what it is given, and scans need it again.
+  const task = getDocument({ data: data.slice(), BinaryDataFactory: LocalFiles, cMapUrl: "cmaps/", useWorkerFetch: false, disableFontFace: true, stopAtErrors: false });
   try {
     const pdf = await task.promise;
-    let text = "";
-    let words = false;
+    const pages: string[] = [];
+    const scans: number[] = [];
+    let length = 0;
     let cut = false;
     for (let number = 1; number <= pdf.numPages && !cut; number++) {
       const page = await pdf.getPage(number);
@@ -45,13 +50,29 @@ export async function readPdf(name: string, data: Uint8Array): Promise<{ text: s
         if (item.str.trim()) bottom = y;
       }
       page.cleanup();
-      if (body.trim()) {
-        words = true;
-        text += `[Page ${number}]\n${body.trim()}\n\n`;
-      }
-      cut = text.length > MAX_TEXT;
+      pages.push(body.trim());
+      if (body.trim().length < 15) scans.push(number);
+      length += body.length;
+      cut = length > MAX_TEXT;
     }
-    if (!words) throw new Error(`${name} has no text in it. It may be a scan, and the models in runbn can only read text.`);
+    if (scans.length) {
+      const chosen = scans.slice(0, MAX_SCANS);
+      cut ||= scans.length > MAX_SCANS;
+      onScan(0, chosen.length);
+      const unlisten = await api.onScanned(onScan);
+      try {
+        (await api.readScans(name, data, chosen)).forEach((found, i) => {
+          if (found.trim()) pages[chosen[i] - 1] = found.trim();
+        });
+      } catch (error) {
+        // A few pages without text are no reason to refuse the rest.
+        if (pages.every((page) => page.length < 15)) throw new Error(String(error));
+      } finally {
+        unlisten();
+      }
+    }
+    const text = pages.map((page, i) => (page ? `[Page ${i + 1}]\n${page}\n\n` : "")).join("");
+    if (!text) throw new Error(`${name} has no readable text in it.`);
     return { text: text.slice(0, MAX_TEXT).trim(), cut };
   } catch (error) {
     if (error instanceof Error && error.name === "PasswordException") throw new Error(`${name} is protected by a password. Save a copy without one first.`);

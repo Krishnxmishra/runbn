@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { Artifact } from "./lib/artifacts";
+import { edited, withoutFileMarks, type Artifact } from "./lib/artifacts";
+import { normaliseMath } from "./lib/math";
 import { saveAnswer } from "./lib/saving";
 import { api, makesPictures, type Catalog, type Conversation, type Download, type FileFormat, type Hardware, type Installed, type Message } from "./lib/api";
 
@@ -9,6 +10,8 @@ export interface Reply {
   chatId: string;
   phase: "loading" | "reading" | "searching" | "thinking" | "writing" | "painting" | "saving";
   painting?: { model: string; share: number };
+  /** A long file is read in portions. */
+  portion?: { part: number; total: number };
 }
 
 function useAppState() {
@@ -185,7 +188,7 @@ function useAppState() {
       setView({ page: "chat", chatId: id });
       setReply({ chatId: id, phase: "reading" });
       const mine = (phase: Reply["phase"]) =>
-        setReply((now) => (now?.chatId === id && now.phase !== phase ? { chatId: id, phase } : now));
+        setReply((now) => (now?.chatId === id && (now.phase !== phase || now.portion) ? { chatId: id, phase } : now));
       await store(chat);
       try {
         await api.send(chat.modelId, chat.messages, think, (event) => {
@@ -193,6 +196,10 @@ function useAppState() {
           else if (event.type === "done") setCutShort(event.truncated ? id : null);
           else if (event.type === "save") wanted = event.format;
           else if (event.type === "ready") mine("reading");
+          else if (event.type === "portion") {
+            const { part, total } = event;
+            setReply((now) => (now?.chatId === id ? { chatId: id, phase: "reading", portion: { part, total } } : now));
+          }
           else if (event.type === "searching") mine("searching");
           else if (event.type === "painting") {
             // Finishing the picture takes about as long as one more step.
@@ -229,6 +236,29 @@ function useAppState() {
     [fail],
   );
 
+  /** Changes the text of an open document, in the chat as well, so the model knows about it. */
+  const editArtifact = useCallback(
+    async (chatId: string, before: Artifact, code: string) => {
+      setArtifact(edited(before, code));
+      const chat = opened[chatId];
+      if (!chat) return;
+      const messages = [...chat.messages];
+      for (let i = messages.length - 1; i >= 0; i--) {
+        if (messages[i].role !== "assistant") continue;
+        // What is shown was tidied up first, so look for it in the original and in the tidy version.
+        const text = [messages[i].content, normaliseMath(withoutFileMarks(messages[i].content))].find((t) => t.includes(before.code));
+        if (text === undefined) continue;
+        const at = text.lastIndexOf(before.code);
+        messages[i] = { ...messages[i], content: text.slice(0, at) + code + text.slice(at + before.code.length) };
+        const changed = { ...chat, messages };
+        setOpened((now) => ({ ...now, [chatId]: changed }));
+        await api.saveConversation(changed).catch(fail);
+        return;
+      }
+    },
+    [opened, fail],
+  );
+
   const deleteChat = useCallback(
     async (id: string) => {
       deleted.current.add(id);
@@ -245,7 +275,7 @@ function useAppState() {
     installed, downloads, install, resume, cancel, deleteModel, pause: api.pause,
     model, setModelId,
     chats, opened, openChat, send, deleteChat, reply, replyError, setReplyError,
-    artifact, setArtifact, cutShort,
+    artifact, setArtifact, editArtifact, cutShort,
     notice, setNotice,
     view, setView,
   };
