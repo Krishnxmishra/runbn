@@ -1,8 +1,9 @@
 //! Runs llama.cpp's server as a hidden background process and talks to it over localhost.
 
-use crate::assistant::{Briefing, PICTURE_TOOL, SEARCH_TOOL};
+use crate::assistant::{Briefing, PICTURE_TOOL, SEARCH_TOOL, VIDEO_TOOL};
 use crate::documents;
 use crate::files;
+use crate::images::Request;
 use crate::models::{Installed, Library};
 use crate::platform::{self, ChildGuard};
 use crate::store::{Message, Picture};
@@ -394,7 +395,7 @@ impl Engine {
         })
     }
 
-    /// Streams an answer. Returns a description if the model asked for a picture to be made.
+    /// Streams an answer. Returns a request if the model asked for a picture or video to be made.
     #[allow(clippy::too_many_arguments)]
     pub async fn reply(
         &self,
@@ -406,7 +407,7 @@ impl Engine {
         think: bool,
         briefing: &Briefing,
         emit: impl Fn(Event) + Send + Sync,
-    ) -> Result<Option<String>, String> {
+    ) -> Result<Option<Request>, String> {
         let stopped = || self.is_stopped(turn);
 
         let (address, key, context) = self
@@ -424,7 +425,8 @@ impl Engine {
                 // A reply stopped before its first word. Templates reject empty turns.
                 let content = match &m.picture {
                     Some(p) => {
-                        format!("[{} made this picture for the user: {}]", p.model, p.prompt)
+                        let kind = if p.moves() { "video" } else { "picture" };
+                        format!("[{} made this {kind} for the user: {}]", p.model, p.prompt)
                     }
                     None if m.content.is_empty() => "(no answer)".into(),
                     None => m.content.clone(),
@@ -613,14 +615,19 @@ impl Engine {
                 return Ok(None);
             }
 
-            if let Some(prompt) = calls.iter().find(|c| c.name == PICTURE_TOOL).and_then(|c| {
+            if let Some(request) = calls.iter().find_map(|c| {
+                let request = match c.name.as_str() {
+                    PICTURE_TOOL => Request::Picture,
+                    VIDEO_TOOL => Request::Video,
+                    _ => return None,
+                };
                 let arguments: Value = serde_json::from_str(&c.arguments).ok()?;
                 arguments["description"]
                     .as_str()
                     .filter(|d| !d.trim().is_empty())
-                    .map(String::from)
+                    .map(|d| request(d.into()))
             }) {
-                return Ok(Some(prompt));
+                return Ok(Some(request));
             }
             emit(Event::Searching);
             searches += 1;

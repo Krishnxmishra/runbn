@@ -1,10 +1,10 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { ArrowDownToLine, ChevronDown, ExternalLink, Image, MessageCircle, RefreshCw, WifiOff } from "lucide-react";
-import { useState } from "react";
+import { ArrowDownToLine, ChevronDown, ExternalLink, RefreshCw, Search, WifiOff, X } from "lucide-react";
+import { useEffect, useState } from "react";
 import { RunningBunny } from "../components/Logo";
 import { Runner } from "../components/Runner";
-import { Button, Page, RatingLabel } from "../components/ui";
-import { makesPictures, type Category, type Listing } from "../lib/api";
+import { Button, IconButton, Page, RatingLabel, UseLabel } from "../components/ui";
+import { api, chats, type Catalog, type Category, type Listing } from "../lib/api";
 import { CATEGORIES, graphics, memory, size } from "../lib/format";
 import { useApp } from "../state";
 
@@ -19,14 +19,15 @@ export function InstallButton({ model, large }: { model: Listing; large?: boolea
           void openChat(null);
         }}
       >
-        {makesPictures(model) ? <Image size={16} /> : <MessageCircle size={16} />} {makesPictures(model) ? "Create" : "Chat"}
+        <UseLabel model={model} />
       </Button>
     );
   }
-  const blocked = model.fit.rating === "no" || !model.fit.enoughDisk;
+  // Whether to try a model that is too big is up to the user. Only a full drive makes it impossible.
+  const tooBig = model.fit.rating === "no";
   return (
-    <Button kind={large ? "primary" : "secondary"} large={large} disabled={blocked} onClick={() => void install(model.id)} aria-label={`Install ${model.name}`}>
-      <ArrowDownToLine size={large ? 19 : 16} /> Install
+    <Button kind={large ? "primary" : "secondary"} large={large} disabled={!model.fit.enoughDisk} onClick={() => void install(model)} aria-label={`Install ${model.name}${tooBig ? " anyway" : ""}`}>
+      <ArrowDownToLine size={large ? 19 : 16} /> {tooBig ? "Try anyway" : "Install"}
     </Button>
   );
 }
@@ -35,8 +36,9 @@ function Details({ model }: { model: Listing }) {
   const facts = [
     ["Good for", model.categories.map((c) => CATEGORIES[c]).join(", ")],
     ["On this PC", model.fit.reason],
-    [makesPictures(model) ? "Memory while it works" : "Memory while chatting", `About ${memory(model.fit.memory)}`],
-    ...(makesPictures(model) ? [] : [["Speed", model.fit.rating === "no" ? "Not available on this PC" : `Roughly ${Math.max(1, Math.round(model.fit.tokensPerSecond * 0.75))} words per second`]]),
+    [chats(model) ? "Memory while chatting" : "Memory while it works", `About ${memory(model.fit.memory)}`],
+    ...(!chats(model) ? [] : [["Speed", model.fit.rating === "no" ? "Very slow on this PC, if it opens at all" : `Roughly ${Math.max(1, Math.round(model.fit.tokensPerSecond * 0.75))} words per second`]]),
+    ...(model.uploader ? [["Uploaded by", `${model.uploader}. Anyone can upload to Hugging Face, and runbn hasn't checked this model.`]] : []),
     ["Version chosen for you", `${model.quality} (${model.quant})`],
   ];
   return (
@@ -70,7 +72,9 @@ function Row({ model }: { model: Listing }) {
         <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="group min-w-0 flex-1 rounded-lg text-left">
           <span className="flex items-baseline gap-2.5">
             <span className="font-semibold">{model.name}</span>
-            <span className="text-sm text-muted">{model.creator}</span>
+            <span className="text-sm text-muted">{model.creator}
+              {model.uploader && model.uploader !== model.creator && `, shared by ${model.uploader}`}
+            </span>
             <ChevronDown size={15} className={`self-center text-muted transition-transform group-hover:text-text ${open ? "rotate-180" : ""}`} aria-hidden />
           </span>
           <span className="mt-1 block text-sm text-muted">{model.fit.rating === "no" ? model.fit.reason : model.description}</span>
@@ -79,9 +83,9 @@ function Row({ model }: { model: Listing }) {
           <RatingLabel rating={model.fit.rating} />
           <span className="mt-1 block pl-4 text-sm text-muted tabular-nums">{size(model.size)}</span>
         </span>
-        <span className="flex w-28 shrink-0 justify-end">{!download && <InstallButton model={model} />}</span>
+        <span className="flex w-32 shrink-0 justify-end">{!download && <InstallButton model={model} />}</span>
       </div>
-      {!model.fit.enoughDisk && model.fit.rating !== "no" && <p className="mt-2 text-sm text-warn">Free up {size(model.size + 1e9)} on this drive to install it.</p>}
+      {!model.fit.enoughDisk && <p className="mt-2 text-sm text-warn">Free up {size(model.size + 1e9)} on this drive to install it.</p>}
       {model.fit.closeApps && model.fit.enoughDisk && open && <p className="mt-3 text-sm text-warn">Close other apps before you use this one. It needs more memory than is free right now.</p>}
       {download && (
         <div className="mt-2">
@@ -119,6 +123,50 @@ export function Featured({ model }: { model: Listing }) {
   );
 }
 
+const LIST = "divide-y divide-line rounded-3xl border border-line bg-navy/60";
+
+/** Everything on Hugging Face that runbn can run, once the typing pauses. */
+function Results({ query }: { query: string }) {
+  const [result, setResult] = useState<{ query: string; catalog?: Catalog; error?: string } | null>(null);
+  useEffect(() => {
+    let current = true;
+    const timer = setTimeout(() => {
+      api
+        .search(query)
+        .then((catalog) => current && setResult({ query, catalog }))
+        .catch((error) => current && setResult({ query, error: String(error) }));
+    }, 400);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [query]);
+
+  const searching = result?.query !== query;
+  const models = result?.catalog?.models ?? [];
+  return (
+    <div>
+      <p role="status" className="mb-4 text-sm text-muted">
+        {searching
+          ? "Searching Hugging Face…"
+          : result?.error ??
+            (result?.catalog?.offline
+              ? "Couldn't reach Hugging Face, so these are only the models runbn already knows."
+              : models.length
+                ? "Models runbn can run, from all of Hugging Face. Anyone can upload there, so prefer names you know."
+                : "Nothing found that runbn can run. Try a shorter name, or paste a link to a model.")}
+      </p>
+      {models.length > 0 && (
+        <ul className={`${LIST} transition-opacity ${searching ? "opacity-50" : ""}`}>
+          {models.map((model) => (
+            <Row key={model.id} model={model} />
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 const TABS: [Category | "all", string][] = [["all", "All"], ...(Object.entries(CATEGORIES) as [Category, string][])];
 
 /** Enough choice to be useful without becoming a wall of names. */
@@ -129,6 +177,8 @@ export function Models() {
   const [tab, setTab] = useState<Category | "all">("all");
   const [showAll, setShowAll] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const [search, setSearch] = useState("");
+  const query = search.trim();
 
   const gpu = hardware && graphics(hardware);
   const intro = hardware
@@ -151,6 +201,27 @@ export function Models() {
         </Button>
       }
     >
+      <div className="mb-6 flex h-12 items-center gap-3 rounded-2xl border border-line-bright bg-navy pr-2 pl-4 focus-within:border-sky">
+        <Search size={18} className="shrink-0 text-muted" aria-hidden />
+        <input
+          type="text"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          onKeyDown={(e) => e.key === "Escape" && setSearch("")}
+          placeholder="Search every model on Hugging Face"
+          aria-label="Search models"
+          spellCheck={false}
+          className="selectable h-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted"
+        />
+        {search && (
+          <IconButton label="Clear search" onClick={() => setSearch("")}>
+            <X size={17} />
+          </IconButton>
+        )}
+      </div>
+
+      {query.length > 1 && <Results query={query} />}
+      <div hidden={query.length > 1}>
       {catalog?.offline && (
         <p className="mb-6 flex items-center gap-3 rounded-2xl border border-line bg-navy px-4 py-3 text-sm text-muted">
           <WifiOff size={17} /> You're offline, so this is the last list we saved. Installed models still work.
@@ -194,7 +265,7 @@ export function Models() {
           {featured && <Featured model={featured} />}
 
           {runnable.length > 0 && (
-            <ul className={`divide-y divide-line rounded-3xl border border-line bg-navy/60 ${featured ? "mt-6" : ""}`}>
+            <ul className={`${LIST} ${featured ? "mt-6" : ""}`}>
               {shown.map((model) => (
                 <Row key={model.id} model={model} />
               ))}
@@ -224,6 +295,7 @@ export function Models() {
           )}
         </>
       )}
+      </div>
     </Page>
   );
 }

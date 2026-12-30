@@ -108,7 +108,50 @@ fn assess_images(hw: &Hardware, variant: &Variant) -> Fit {
     }
 }
 
+/// Video models load in stages too, but every clip is hard work, so none of them is "great".
+fn assess_videos(hw: &Hardware, variant: &Variant, clip: &crate::images::Clip) -> Fit {
+    let memory = variant.size as f64 + 2.0 * GB;
+    let (rating, reason) = match hw.best_gpu() {
+        _ if memory > ram_budget(hw) => (
+            Rating::No,
+            format!(
+                "Needs about {:.0} GB of memory, more than this PC can spare.",
+                (memory / GB).ceil()
+            ),
+        ),
+        Some(g) if !g.unified && g.vram as f64 >= clip.graphics * GB => (
+            Rating::Well,
+            "Uses your graphics card. Expect to wait minutes for each video.".into(),
+        ),
+        Some(g) if !g.unified => (
+            Rating::Slow,
+            "Bigger than your graphics card's memory, so each video can take a long time.".into(),
+        ),
+        Some(_) => (
+            Rating::Slow,
+            "Made for graphics cards. On a graphics chip, a video can take an hour or more.".into(),
+        ),
+        None => (
+            Rating::Slow,
+            "Made for graphics cards. Without one, a video can take hours.".into(),
+        ),
+    };
+    Fit {
+        rating,
+        memory: memory as u64,
+        tokens_per_second: 0.0,
+        context: 0,
+        reason,
+        enough_disk: hw.disk_free as f64 > variant.size as f64 + GB,
+        close_apps: rating > Rating::No && memory > hw.ram_available as f64,
+        split: false,
+    }
+}
+
 pub fn assess(hw: &Hardware, model: &Model, variant: &Variant) -> Fit {
+    if let Some(clip) = crate::images::clip(&model.id) {
+        return assess_videos(hw, variant, &clip);
+    }
     if model
         .categories
         .iter()
@@ -413,6 +456,24 @@ mod tests {
         assert!(fit.tokens_per_second > 15.0);
         assert_eq!(fit.rating, Rating::Well);
         assert!(fit.close_apps);
+    }
+
+    #[test]
+    fn video_models_need_a_graphics_card_to_run_well() {
+        let models = crate::images::models();
+        let rate = |hw: &Hardware, id: &str| {
+            let model = models.iter().find(|m| m.id == id).unwrap();
+            best_variant(hw, model).unwrap().1.rating
+        };
+        let (fast, large) = (
+            "FastVideo/FastWan2.2-TI2V-5B-FullAttn-Diffusers",
+            "Lightricks/LTX-2.3",
+        );
+        assert_eq!(rate(&pc(16, Some((8, false))), fast), Rating::Well);
+        assert_eq!(rate(&pc(16, Some((0, true))), fast), Rating::Slow);
+        assert_eq!(rate(&pc(8, None), fast), Rating::No);
+        assert_eq!(rate(&pc(16, Some((8, false))), large), Rating::No);
+        assert_eq!(rate(&pc(64, Some((24, false))), large), Rating::Well);
     }
 
     #[test]

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { CopyButton } from "../components/Markdown";
 import { Progress } from "../components/Progress";
 import { Button, Page } from "../components/ui";
-import { api, makesPictures, type ConnectStatus, type Job } from "../lib/api";
+import { api, chats, type ConnectStatus, type Job } from "../lib/api";
 import { duration } from "../lib/format";
 import { useApp } from "../state";
 
@@ -65,7 +65,7 @@ export function Connect() {
   const server = { command: program, args: ["mcp"] };
   const config = JSON.stringify({ mcpServers: { runbn: server } }, null, 2);
   const message = `Add an MCP server called "runbn" to my user-level settings for this app, so it works in every project. It uses stdio. Command: ${program}\nArguments: mcp\nKeep my other MCP servers as they are, then tell me if I need to restart.`;
-  const hasModel = installed?.some((m) => !makesPictures(m));
+  const hasModel = installed?.some(chats);
 
   const toggle = () =>
     api
@@ -76,8 +76,8 @@ export function Connect() {
 
   return (
     <Page
-      title="Connect apps"
-      intro="Let coding apps like Claude Code, Cursor and VS Code hand simple jobs to your local models, such as sorting, tagging or summarising a long list."
+      title="Workers"
+      intro="Your local models, working for Claude Code, Cursor and VS Code. Hand them simple jobs such as sorting, tagging or summarising a long list, or have them make a picture or video."
       action={
         <Button kind={enabled ? "secondary" : "primary"} large onClick={() => void toggle()}>
           {enabled ? "Turn off" : "Turn on"}
@@ -123,6 +123,7 @@ export function Connect() {
             <h2 className="text-lg font-bold">Then ask for something like</h2>
             <p className="mt-2 max-w-[62ch] text-[#c4c4ca]">“Use runbn to label every row in reviews.csv as bug, praise or question. Try 20 rows first.”</p>
             <p className="mt-2 max-w-[62ch] text-[#c4c4ca]">“Start a runbn chat about notes.txt and ask it for the three main points.” The chat appears in your sidebar, and you can carry on with it here.</p>
+            <p className="mt-2 max-w-[62ch] text-[#c4c4ca]">“Have runbn make a video of a paper plane flying over a city.” It lands in your Downloads folder. You need an image or video model for this.</p>
           </section>
 
           <section>

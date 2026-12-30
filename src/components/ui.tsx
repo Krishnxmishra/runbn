@@ -1,5 +1,6 @@
+import { Clapperboard, Image, MessageCircle } from "lucide-react";
 import type { ButtonHTMLAttributes, ReactNode } from "react";
-import type { Rating } from "../lib/api";
+import { makesPictures, makesVideos, type Category, type Rating } from "../lib/api";
 import { RATINGS } from "../lib/format";
 
 const STYLES = {
@@ -35,6 +36,13 @@ export function IconButton({ label, className = "", ...props }: ButtonHTMLAttrib
       {...props}
     />
   );
+}
+
+/** What the button to start using a model says. */
+export function UseLabel({ model }: { model: { categories: Category[] } }) {
+  if (makesVideos(model)) return <><Clapperboard size={16} /> Create</>;
+  if (makesPictures(model)) return <><Image size={16} /> Create</>;
+  return <><MessageCircle size={16} /> Chat</>;
 }
 
 export function RatingLabel({ rating }: { rating: Rating }) {

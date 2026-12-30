@@ -1,11 +1,11 @@
-import { ArrowUp, Check, ChevronDown, FileCheck, FileText, FolderOpen, Image, Lightbulb, Paperclip, Square, X } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, Clapperboard, FileCheck, FileText, FolderOpen, Image, Lightbulb, Paperclip, Square, X } from "lucide-react";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Bunny, RunningBunny } from "../components/Logo";
 import { CopyButton, Markdown } from "../components/Markdown";
 import { PictureView } from "../components/PictureView";
 import { Progress } from "../components/Progress";
 import { Button } from "../components/ui";
-import { api, makesPictures, type Attachment, type Message } from "../lib/api";
+import { api, chats, makesPictures, makesVideos, type Attachment, type Message } from "../lib/api";
 import { artifactIn, asDocument } from "../lib/artifacts";
 import { READABLE, readFile } from "../lib/reading";
 import { useApp, type Reply } from "../state";
@@ -21,6 +21,12 @@ const PICTURE_STARTERS = [
   "A red fox sitting in fresh snow at sunrise",
   "A cosy bookshop on a rainy evening, watercolour",
   "A poster that says “Hello” in bold paper-cut letters",
+];
+
+const VIDEO_STARTERS = [
+  "A red fox walking through fresh snow at sunrise",
+  "Waves rolling onto a beach, seen from above",
+  "A paper boat drifting down a rainy street",
 ];
 
 function ModelPicker() {
@@ -51,7 +57,8 @@ function ModelPicker() {
         aria-label={`Model: ${model?.name}`}
         className="flex h-9 items-center gap-1.5 rounded-xl px-3 text-sm font-medium text-muted transition-colors hover:bg-raised hover:text-text"
       >
-        {model && makesPictures(model) && <Image size={15} />} {model?.name} <ChevronDown size={15} />
+        {model && makesPictures(model) && <Image size={15} />}
+        {model && makesVideos(model) && <Clapperboard size={15} />} {model?.name} <ChevronDown size={15} />
       </button>
       {open && (
         <div role="menu" className="absolute bottom-11 left-0 z-10 w-72 rounded-2xl border border-line-bright bg-navy p-1.5 shadow-2xl shadow-black/60">
@@ -69,7 +76,7 @@ function ModelPicker() {
             >
               <span>
                 <span className="block text-sm font-medium">{m.name}</span>
-                <span className="block text-xs text-muted">{makesPictures(m) ? "Makes pictures" : m.creator}</span>
+                <span className="block text-xs text-muted">{makesPictures(m) ? "Makes pictures" : makesVideos(m) ? "Makes videos" : m.creator}</span>
               </span>
               {m.id === model?.id && <Check size={16} className="text-cyan" />}
             </button>
@@ -200,7 +207,7 @@ function Composer({ onSend, busy }: { onSend: (text: string, think: boolean, fil
   const [scan, setScan] = useState<[number, number] | null>(null);
   const [dragging, setDragging] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
-  const takesFiles = !!model && !makesPictures(model);
+  const takesFiles = !!model && chats(model);
   const [text, setText] = useState("");
   const [think, setThink] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -214,7 +221,7 @@ function Composer({ onSend, busy }: { onSend: (text: string, think: boolean, fil
 
   const add = async (chosen: File[]) => {
     if (!chosen.length) return;
-    if (!takesFiles) return setNotice("Image models can't read files. Pick a chat model first.");
+    if (!takesFiles) return setNotice("Image and video models can't read files. Pick a chat model first.");
     setReading((n) => n + 1);
     for (const file of chosen) {
       try {
@@ -301,7 +308,7 @@ function Composer({ onSend, busy }: { onSend: (text: string, think: boolean, fil
             submit();
           }
         }}
-        placeholder={dragging ? "Drop your files here" : model && makesPictures(model) ? "Describe the picture you want" : `Message ${model?.name ?? ""}`}
+        placeholder={dragging ? "Drop your files here" : model && makesVideos(model) ? "Describe the video you want" : model && makesPictures(model) ? "Describe the picture you want" : `Message ${model?.name ?? ""}`}
         aria-label="Message"
         className="selectable block w-full resize-none bg-transparent px-3.5 pt-2.5 pb-2 leading-relaxed outline-none placeholder:text-muted"
       />
@@ -366,7 +373,10 @@ export function Chat({ chatId }: { chatId: string | null }) {
   const portion = phase === "reading" ? reply?.portion : undefined;
   const waiting = portion ? `Reading all of it, part ${portion.part} of ${portion.total}…` : phase && PHASES[phase];
   const painting = phase === "painting" ? reply?.painting : undefined;
-  const painter = !!model && makesPictures(model);
+  const creates = !!model && !chats(model);
+  const starters = !model || chats(model) ? STARTERS : makesVideos(model) ? VIDEO_STARTERS : PICTURE_STARTERS;
+  // Only the name of the model at work is known while it is busy.
+  const filming = installed?.some((m) => m.name === painting?.model && makesVideos(m));
 
   const scroller = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
@@ -425,10 +435,10 @@ export function Chat({ chatId }: { chatId: string | null }) {
         {messages.length === 0 ? (
           <div className="mx-auto flex min-h-full max-w-[46rem] flex-col justify-end px-6 pb-8">
             <Bunny className="h-16 self-start" />
-            <h1 className="mt-6 text-3xl font-bold tracking-tight">{painter ? "What should I make?" : "What can I help with?"}</h1>
+            <h1 className="mt-6 text-3xl font-bold tracking-tight">{creates ? "What should I make?" : "What can I help with?"}</h1>
             <p className="mt-2 text-muted">{model?.name} is running on your PC. Nothing you type leaves it.</p>
             <ul className="mt-7 -ml-4 space-y-1">
-              {(painter ? PICTURE_STARTERS : STARTERS).map((starter) => (
+              {starters.map((starter) => (
                 <li key={starter}>
                   <button type="button" onClick={() => submit(starter, false)} className="rounded-xl px-4 py-2 text-left text-[#c4c4ca] transition-colors hover:bg-raised hover:text-text">
                     {starter}
@@ -453,9 +463,9 @@ export function Chat({ chatId }: { chatId: string | null }) {
             {painting && (
               <div className="max-w-[32rem] rounded-3xl border border-line-bright bg-navy px-6 pt-5 pb-3">
                 <Progress
-                  label="Making your picture"
+                  label={filming ? "Making your video" : "Making your picture"}
                   share={painting.share}
-                  status={painting.share ? `${painting.model} is making your picture…` : `Getting ${painting.model} ready…`}
+                  status={painting.share ? filming ? `${painting.model} is making your video. This takes a few minutes or more.` : `${painting.model} is making your picture…` : `Getting ${painting.model} ready…`}
                 />
               </div>
             )}

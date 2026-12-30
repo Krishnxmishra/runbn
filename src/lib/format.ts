@@ -33,7 +33,7 @@ export const RATINGS: Record<Rating, { label: string; dot: string; text: string 
   great: { label: "Runs great", dot: "bg-cyan", text: "text-cyan" },
   well: { label: "Runs well", dot: "bg-sky", text: "text-[#7fb1ff]" },
   slow: { label: "May run slowly", dot: "bg-warn", text: "text-warn" },
-  no: { label: "Not compatible", dot: "bg-muted", text: "text-muted" },
+  no: { label: "Likely too big", dot: "bg-muted", text: "text-muted" },
 };
 
 export const CATEGORIES = {
@@ -42,4 +42,5 @@ export const CATEGORIES = {
   reasoning: "Reasoning",
   writing: "Writing",
   images: "Making pictures",
+  video: "Making videos",
 } as const;

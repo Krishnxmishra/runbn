@@ -34,6 +34,8 @@ struct App {
     /// Locked while a picture is being made, so there is only ever one.
     painter: tokio::sync::Mutex<Painter>,
     models: Mutex<Vec<Model>>,
+    /// What the latest search on Hugging Face found.
+    found: Mutex<Vec<Model>>,
     /// Work handed over by other apps.
     tasks: tasks::Tasks,
     /// The page in the preview panel, with a number so each one gets its own address.
@@ -75,11 +77,38 @@ async fn list_models(app: State<'_, App>, refresh: bool) -> Result<Catalog> {
     })
 }
 
+/// Searches runbn's own list first, then everything on Hugging Face that the engine can run.
+#[tauri::command]
+async fn search_models(app: State<'_, App>, query: String) -> Result<Catalog> {
+    let hardware = app.hardware();
+    let known = app.models.lock().unwrap().clone();
+    let mut listings = catalog::matching(&hardware, &known, &query);
+    let online = catalog::search(&app.http, &query, &known).await;
+    let offline = online.is_err();
+    let found = online.unwrap_or_default();
+    listings.extend(
+        found
+            .iter()
+            .filter_map(|m| catalog::listing(&hardware, m).map(|(_, l)| l)),
+    );
+    let mut latest = app.found.lock().unwrap();
+    // Results of the search before this one may still be on screen.
+    latest.retain(|old| found.iter().all(|m| m.id != old.id));
+    latest.splice(0..0, found);
+    latest.truncate(200);
+    Ok(Catalog {
+        models: listings,
+        offline,
+    })
+}
+
 #[tauri::command(async)]
 fn install_model(app: State<App>, id: String) -> Result<()> {
     let models = app.models.lock().unwrap();
+    let found = app.found.lock().unwrap();
     let model = models
         .iter()
+        .chain(found.iter())
         .find(|m| m.id == id)
         .ok_or("Refresh the model list and try again.")?;
     let (variant, _) =
@@ -171,16 +200,15 @@ async fn send_message(
         let _ = events.send(event);
     };
 
-    // The chosen model if it makes pictures, otherwise any installed one that does.
-    let painter = if model.makes_pictures() {
-        Some(&model)
-    } else {
-        installed.iter().find(|m| m.makes_pictures())
+    // Any installed model that makes what is asked for.
+    let maker = |request: &Request| match request {
+        Request::Video(_) => installed.iter().find(|m| m.makes_videos()),
+        _ => installed.iter().find(|m| m.makes_pictures()),
     };
     let request = images::request(&messages);
-    if model.makes_pictures() {
+    if !model.chats() {
         let prompt = match request {
-            Some(Request::Picture(prompt) | Request::Drawing(prompt)) => prompt,
+            Some(Request::Picture(p) | Request::Drawing(p) | Request::Video(p)) => p,
             None => messages
                 .last()
                 .map(|m| m.content.clone())
@@ -188,10 +216,10 @@ async fn send_message(
         };
         return paint(&app, turn, &hardware, &model, &prompt, &send).await;
     }
-    if let (Some(painter), Some(Request::Picture(prompt) | Request::Drawing(prompt))) =
-        (painter, &request)
-    {
-        return paint(&app, turn, &hardware, painter, prompt, &send).await;
+    if let Some(request) = &request {
+        if let Some(maker) = maker(request) {
+            return paint(&app, turn, &hardware, maker, request.prompt(), &send).await;
+        }
     }
 
     if let Some((format, text)) = documents::ready_made(&messages) {
@@ -212,17 +240,20 @@ async fn send_message(
         let models = app.models.lock().unwrap();
         Briefing::new(&hardware, &model, &installed, &models)
     };
-    if let Some(Request::Picture(_)) = request {
-        send(Event::Text {
-            text: briefing.suggest_painter(),
-        });
+    let suggestion = match request {
+        Some(Request::Picture(_)) => Some(briefing.suggest_painter()),
+        Some(Request::Video(_)) => Some(briefing.suggest_filmer()),
+        _ => None,
+    };
+    if let Some(text) = suggestion {
+        send(Event::Text { text });
         send(Event::Done { truncated: false });
         return Ok(());
     }
     if let Some(format) = documents::wanted(&messages) {
         send(Event::Save { format });
     }
-    let picture = app
+    let wanted = app
         .engine
         .reply(
             turn,
@@ -235,11 +266,9 @@ async fn send_message(
             &send,
         )
         .await?;
-    match (picture, painter) {
-        (Some(prompt), Some(painter)) => {
-            paint(&app, turn, &hardware, painter, &prompt, &send).await
-        }
-        _ => Ok(()),
+    match wanted.as_ref().and_then(|w| Some((w.prompt(), maker(w)?))) {
+        Some((prompt, maker)) => paint(&app, turn, &hardware, maker, prompt, &send).await,
+        None => Ok(()),
     }
 }
 
@@ -387,7 +416,12 @@ fn save_picture(
     let picture = images::picture_path(&app.pictures(), &file)
         .and_then(|path| std::fs::read(path).ok())
         .ok_or("This picture is no longer on this PC.")?;
-    store::save_new(&downloads(&handle)?, &format!("{name}.png"), &picture)
+    let kind = if file.ends_with(".webm") {
+        "webm"
+    } else {
+        "png"
+    };
+    store::save_new(&downloads(&handle)?, &format!("{name}.{kind}"), &picture)
 }
 
 /// Opens a file runbn saved, or shows it in its folder.
@@ -453,16 +487,37 @@ fn serve_artifact(app: &tauri::AppHandle, path: &str) -> tauri::http::Response<V
         .expect("valid response")
 }
 
-fn serve_picture(app: &tauri::AppHandle, path: &str) -> tauri::http::Response<Vec<u8>> {
-    let picture =
-        images::picture_path(&app.state::<App>().pictures(), path.trim_start_matches('/'))
-            .and_then(|path| std::fs::read(path).ok());
-    tauri::http::Response::builder()
-        .status(if picture.is_some() { 200 } else { 404 })
-        .header("Content-Type", "image/png")
-        .header("X-Content-Type-Options", "nosniff")
-        .body(picture.unwrap_or_default())
-        .expect("valid response")
+/// Pictures and videos. `range` is the part a video player asks for, so that it can jump around.
+fn serve_picture(
+    app: &tauri::AppHandle,
+    path: &str,
+    range: Option<&str>,
+) -> tauri::http::Response<Vec<u8>> {
+    let file = images::picture_path(&app.state::<App>().pictures(), path.trim_start_matches('/'))
+        .and_then(|path| std::fs::read(path).ok());
+    let mut response = tauri::http::Response::builder()
+        .header(
+            "Content-Type",
+            if path.ends_with(".webm") {
+                "video/webm"
+            } else {
+                "image/png"
+            },
+        )
+        .header("Accept-Ranges", "bytes")
+        .header("X-Content-Type-Options", "nosniff");
+    let (status, body) = match file {
+        None => (404, vec![]),
+        Some(file) => match range.and_then(|r| images::part(r, file.len())) {
+            Some((from, to)) => {
+                response =
+                    response.header("Content-Range", format!("bytes {from}-{to}/{}", file.len()));
+                (206, file[from..=to].to_vec())
+            }
+            None => (200, file),
+        },
+    };
+    response.status(status).body(body).expect("valid response")
 }
 
 /// How often this launch has been tried again already.
@@ -573,7 +628,8 @@ pub fn run() {
             serve_artifact(context.app_handle(), request.uri().path())
         })
         .register_uri_scheme_protocol("picture", |context, request| {
-            serve_picture(context.app_handle(), request.uri().path())
+            let range = request.headers().get("range").and_then(|r| r.to_str().ok());
+            serve_picture(context.app_handle(), request.uri().path(), range)
         })
         .setup(|app| {
             let data = app.path().app_local_data_dir()?;
@@ -603,6 +659,7 @@ pub fn run() {
                 print: Default::default(),
                 tasks: Default::default(),
                 models: Mutex::new(models),
+                found: Default::default(),
                 data,
                 http,
             });
@@ -612,6 +669,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             detect_hardware,
             list_models,
+            search_models,
             install_model,
             pause_download,
             resume_download,

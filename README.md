@@ -14,11 +14,15 @@ Works on 64-bit Windows 10 and 11. See the [documentation](https://krishnxmishra
 
 **Pictures too.** Install an image model such as Z-Image Turbo or FLUX.2 Klein, then ask for a picture in any chat. runbn switches to the image model by itself. This needs about 16 GB of memory, and a picture takes a minute or two on integrated graphics.
 
+**Short videos.** Install FastWan 2.2, Wan 2.1 or LTX 2.3 and ask for a video. Clips are silent, 2 to 5 seconds long and take minutes to make. You'll want a graphics card with 8 GB or more.
+
+**Any model you like.** runbn suggests models that suit your PC, and the search box finds the rest: every chat model on Hugging Face that its engine can run and that doesn't need an account.
+
 > **Windows may show “Windows protected your PC”.** runbn is new and open source, so Windows doesn't recognize it yet. Choose *More info*, then *Run anyway*. Each release includes a SHA-256 checksum.
 
 ## Use your local models from coding apps
 
-Turn on **Connect apps** in the sidebar, then paste the setup message into Claude Code, Cursor, VS Code or any other app that supports MCP. After that you can ask it things like:
+Turn on **Workers** in the sidebar, then paste the setup message into Claude Code, Cursor, VS Code or any other app that supports MCP. After that you can ask it things like:
 
 > Use runbn to label every row in reviews.csv as bug, praise or question. Try 20 rows first.
 
@@ -30,11 +34,11 @@ Chats, pictures, settings and models are stored in `%LOCALAPPDATA%\app.runbn.des
 
 | When | What it contacts |
 | --- | --- |
-| Loading the list of models (cached for 12 hours) | `huggingface.co` |
+| Loading the list of models (cached for 12 hours), and searching for more | `huggingface.co` |
 | Downloading a model you chose | `huggingface.co` and its download servers |
 | Checking for a new version of runbn, and downloading it if you click Update | `github.com` and its download servers |
 
-Hugging Face can see your IP address and which files you download. Installed models work offline. Two parts of Windows can also go online: the installer fetches Microsoft's WebView2 if your PC doesn't have it, and links you click open in your browser.
+Hugging Face can see your IP address, what you search for and which files you download. Installed models work offline. Two parts of Windows can also go online: the installer fetches Microsoft's WebView2 if your PC doesn't have it, and links you click open in your browser.
 
 ## Build it yourself
 

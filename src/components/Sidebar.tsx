@@ -48,7 +48,7 @@ export function Sidebar() {
           My models
         </NavItem>
         <NavItem active={view.page === "connect"} onClick={() => setView({ page: "connect" })} icon={<Plug size={18} />}>
-          Connect apps
+          Workers
         </NavItem>
       </nav>
 

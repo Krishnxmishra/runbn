@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { edited, withoutFileMarks, type Artifact } from "./lib/artifacts";
 import { normaliseMath } from "./lib/math";
 import { saveAnswer } from "./lib/saving";
-import { api, makesPictures, type Catalog, type Conversation, type Download, type FileFormat, type Hardware, type Installed, type Message } from "./lib/api";
+import { api, chats as canChat, type Catalog, type Conversation, type Download, type FileFormat, type Hardware, type Installed, type Listing, type Message } from "./lib/api";
 
 export type View = { page: "chat"; chatId: string | null } | { page: "models" } | { page: "installed" } | { page: "connect" };
 
@@ -66,9 +66,9 @@ function useAppState() {
           .installed()
           .then((list) => {
             setInstalled(list);
-            // Image models are used when a picture is asked for, so they don't take over the chat.
+            // Image and video models are used when asked for, so they don't take over the chat.
             const fresh = list.find((m) => m.id === download.id);
-            if (fresh && !makesPictures(fresh)) setModelId((current) => current || fresh.id);
+            if (fresh && canChat(fresh)) setModelId((current) => current || fresh.id);
           })
           .catch(fail);
         // There is less room on the drive now, so work out again what fits.
@@ -93,23 +93,22 @@ function useAppState() {
   useEffect(() => {
     const chosen = installed?.find((m) => m.id === modelId);
     // Start with a chat model next time, even if this session ended on pictures.
-    if (chosen && !makesPictures(chosen)) localStorage.setItem("model", chosen.id);
+    if (chosen && canChat(chosen)) localStorage.setItem("model", chosen.id);
   }, [modelId, installed]);
 
   /** The chosen model if it is still installed, otherwise any other, preferably one that chats. */
-  const model = installed?.find((m) => m.id === modelId) ?? installed?.find((m) => !makesPictures(m)) ?? installed?.[0] ?? null;
+  const model = installed?.find((m) => m.id === modelId) ?? installed?.find(canChat) ?? installed?.[0] ?? null;
 
   const install = useCallback(
-    async (id: string) => {
-      const listing = catalog?.models.find((m) => m.id === id);
+    async ({ id, name, size }: Listing) => {
       setDownloads((now) => ({
         ...now,
         [id]: {
           id,
-          name: listing?.name ?? id,
+          name,
           state: "downloading",
           received: 0,
-          total: listing?.size ?? 0,
+          total: size,
           bytesPerSecond: 0,
           secondsLeft: null,
           error: null,
@@ -122,7 +121,7 @@ function useAppState() {
         fail(error);
       }
     },
-    [catalog, fail],
+    [fail],
   );
 
   const resume = useCallback(

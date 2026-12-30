@@ -1,9 +1,9 @@
-import { Image, MessageCircle, Trash2 } from "lucide-react";
+import { Trash2 } from "lucide-react";
 import { useState } from "react";
 import { Confirm } from "../components/Confirm";
 import { Runner } from "../components/Runner";
-import { Button, IconButton, Page } from "../components/ui";
-import { makesPictures, type Installed } from "../lib/api";
+import { Button, IconButton, Page, UseLabel } from "../components/ui";
+import type { Installed } from "../lib/api";
 import { size } from "../lib/format";
 import { useApp } from "../state";
 
@@ -49,7 +49,7 @@ export function InstalledModels() {
                   void openChat(null);
                 }}
               >
-                {makesPictures(model) ? <Image size={16} /> : <MessageCircle size={16} />} {makesPictures(model) ? "Create" : "Chat"}
+                <UseLabel model={model} />
               </Button>
               <IconButton label={`Delete ${model.name}`} onClick={() => setRemoving(model)}>
                 <Trash2 size={17} />

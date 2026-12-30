@@ -40,6 +40,15 @@ impl Installed {
     pub fn makes_pictures(&self) -> bool {
         self.categories.iter().any(|c| c == crate::images::CATEGORY)
     }
+
+    pub fn makes_videos(&self) -> bool {
+        self.categories.iter().any(|c| c == crate::images::VIDEO)
+    }
+
+    /// The rest make pictures or videos instead of words.
+    pub fn chats(&self) -> bool {
+        !self.makes_pictures() && !self.makes_videos()
+    }
 }
 
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]

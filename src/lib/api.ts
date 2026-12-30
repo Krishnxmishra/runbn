@@ -1,7 +1,7 @@
 import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
-export type Category = "chat" | "coding" | "reasoning" | "writing" | "images";
+export type Category = "chat" | "coding" | "reasoning" | "writing" | "images" | "video";
 export type Rating = "great" | "well" | "slow" | "no";
 
 export interface Gpu {
@@ -34,6 +34,8 @@ export interface Listing {
   quant: string;
   quality: string;
   recommended: boolean;
+  /** Who put it on Hugging Face, for models found by searching. */
+  uploader: string | null;
   fit: {
     rating: Rating;
     memory: number;
@@ -155,6 +157,14 @@ export type ReplyEvent =
 /** Image models make pictures instead of chatting. */
 export const makesPictures = (model: { categories: Category[] }) => model.categories.includes("images");
 
+export const makesVideos = (model: { categories: Category[] }) => model.categories.includes("video");
+
+/** The rest make something from a description. */
+export const chats = (model: { categories: Category[] }) => !makesPictures(model) && !makesVideos(model);
+
+/** Videos are kept with the pictures. */
+export const isVideo = (picture: Picture) => picture.file.endsWith(".webm");
+
 export const pictureUrl = (file: string) => convertFileSrc(file, "picture");
 
 /** Sends a file as it is. Headers only carry plain letters, so the name is escaped. */
@@ -166,6 +176,7 @@ function sendFile<T>(command: string, name: string, bytes: Uint8Array, headers: 
 export const api = {
   hardware: () => invoke<Hardware>("detect_hardware"),
   models: (refresh: boolean) => invoke<Catalog>("list_models", { refresh }),
+  search: (query: string) => invoke<Catalog>("search_models", { query }),
   install: (id: string) => invoke<void>("install_model", { id }),
   pause: (id: string) => invoke<void>("pause_download", { id }),
   resume: (id: string) => invoke<void>("resume_download", { id }),

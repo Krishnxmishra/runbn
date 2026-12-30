@@ -57,6 +57,13 @@ pub struct Picture {
     pub model: String,
 }
 
+impl Picture {
+    /// Videos are kept in the same place, and only differ in their file type.
+    pub fn moves(&self) -> bool {
+        self.file.ends_with(".webm")
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Conversation {
@@ -144,10 +151,12 @@ pub fn save_new(folder: &Path, name: &str, content: &[u8]) -> Result<String, Str
     } else {
         stem.trim()
     };
-    let extension = ["svg", "png", "docx", "pdf", "xlsx", "pptx", "md", "csv"]
-        .into_iter()
-        .find(|e| *e == extension)
-        .unwrap_or("html");
+    let extension = [
+        "svg", "png", "webm", "docx", "pdf", "xlsx", "pptx", "md", "csv",
+    ]
+    .into_iter()
+    .find(|e| *e == extension)
+    .unwrap_or("html");
     for number in 1..1000 {
         let suffix = if number == 1 {
             String::new()

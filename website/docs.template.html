@@ -19,7 +19,8 @@
         <a href="#chat">Chat</a>
         <a href="#files">Read and make files</a>
         <a href="#pictures">Make pictures</a>
-        <a href="#connect">Connect coding apps</a>
+        <a href="#videos">Make videos</a>
+        <a href="#connect">Workers</a>
         <a href="#data">Your data</a>
         <a href="#help">Fix a problem</a>
         <a href="#versions">Version history</a>
@@ -53,11 +54,12 @@
     <tr><th scope="row">Runs great</th><td>Quick replies with memory to spare</td></tr>
     <tr><th scope="row">Runs well</th><td>Comfortable, but not the fastest</td></tr>
     <tr><th scope="row">May run slowly</th><td>It fits, but expect to wait</td></tr>
-    <tr><th scope="row">Not compatible</th><td>Needs more memory than your PC can spare, or would be too slow to use</td></tr>
+    <tr><th scope="row">Likely too big</th><td>Needs more memory than your PC can spare, or would be too slow to use</td></tr>
   </tbody>
 </table>
 <p>These are estimates based on your hardware. As a rule, bigger models give better answers and smaller ones reply faster. You can also ask any installed model, “Which model is good for coding?”</p>
 <p>runbn also checks your free disk space. If a model doesn't fit, it tells you how much to free up.</p>
+<p>To find any other model, type its name into the search box, or paste its Hugging Face link. Search covers all of Hugging Face and shows what runbn can run. Anyone can upload there and runbn doesn't check those models, so prefer names you know. You can also try a model that is likely too big for your PC. It may be very slow or fail to open.</p>
 <p>Switch models from the menu under the message box. To delete one and free up space, open <strong>My models</strong>. Your chats stay.</p>
 </section>
 
@@ -107,11 +109,27 @@
 <p>On integrated graphics, expect up to a minute or two per picture. runbn can't edit your own photos.</p>
 </section>
 
+<section id="videos">
+<h2>Make videos</h2>
+<p>This needs a graphics card with 8 GB or more to be practical, and each clip takes minutes. Clips are silent.</p>
+<ol>
+  <li>In <strong>Discover models</strong>, choose <strong>Making videos</strong> and install a model.</li>
+  <li>In any chat, ask for a video, such as “Make a video of a fox walking through snow”.</li>
+</ol>
+<table>
+  <tbody>
+    <tr><th scope="row">FastWan 2.2 5B</th><td>9.3 GB. 5-second clips, and the quickest</td></tr>
+    <tr><th scope="row">Wan 2.1 1.3B</th><td>6.7 GB. 2-second clips, for smaller graphics cards</td></tr>
+    <tr><th scope="row">LTX 2.3 22B</th><td>25.4 GB. 5-second clips, for graphics cards with 24 GB. Companies with $10 million or more in yearly revenue need a license from Lightricks</td></tr>
+  </tbody>
+</table>
+</section>
+
 <section id="connect">
-<h2>Connect coding apps</h2>
+<h2>Workers</h2>
 <p>Claude Code, Cursor, VS Code and other apps that support MCP can hand simple work to your local models. There's nothing to host.</p>
 <ol>
-  <li>Open <strong>Connect apps</strong> in runbn and click <strong>Turn on</strong>.</li>
+  <li>Open <strong>Workers</strong> in runbn and click <strong>Turn on</strong>.</li>
   <li>Copy the setup message and paste it into your coding app's chat. The app then adds runbn itself.</li>
   <li>Restart the coding app if it asks you to.</li>
 </ol>
@@ -119,7 +137,7 @@
 <pre>Use runbn to label every row in C:\work\reviews.csv as bug, praise or question. Try 20 rows first.</pre>
 <pre>Start a runbn chat about C:\work\notes.txt and ask for the three main points.</pre>
 <h3>Setting it up by hand</h3>
-<p>Most apps accept these settings. Replace <code>YOU</code> with your Windows user name, or copy the exact text from <strong>Connect apps</strong>.</p>
+<p>Most apps accept these settings. Replace <code>YOU</code> with your Windows user name, or copy the exact text from <strong>Workers</strong>.</p>
 <pre>{
   "mcpServers": {
     "runbn": {
@@ -135,6 +153,7 @@
     <tr><th scope="row"><code>ask_local_model</code></th><td>Ask one question</td></tr>
     <tr><th scope="row"><code>chat_with_local_model</code></th><td>Hold a chat that appears in your sidebar, with text files if needed</td></tr>
     <tr><th scope="row"><code>process_file</code></th><td>Work through every row of a CSV, TSV, JSONL or TXT file</td></tr>
+    <tr><th scope="row"><code>create_media</code>, <code>media_status</code></th><td>Have a picture or short video made and saved in Downloads</td></tr>
     <tr><th scope="row"><code>job_status</code>, <code>stop_job</code></th><td>Check on that work, or stop it</td></tr>
   </tbody>
 </table>
@@ -166,7 +185,7 @@
 <h3>The model list won't load</h3>
 <p>Check your internet connection, then click <strong>Refresh</strong>. Some school and work networks block Hugging Face. Installed models still work.</p>
 <h3>My coding app can't find runbn</h3>
-<p>Make sure runbn is open and <strong>Connect apps</strong> is on, then restart the coding app. If you moved or reinstalled runbn somewhere else, copy the setup message again.</p>
+<p>Make sure runbn is open and <strong>Workers</strong> is on, then restart the coding app. If you moved or reinstalled runbn somewhere else, copy the setup message again.</p>
 <h3>How do I update?</h3>
 <p>When a new version is out, runbn shows it in the sidebar. Click <strong>Update and restart</strong>. Your chats and models stay. If you have version 0.1.0, <a href="{{DOWNLOAD}}">download the installer</a> once to get this.</p>
 <h3>Something else</h3>
@@ -176,6 +195,14 @@
 <section id="versions">
 <h2>Version history</h2>
 <p>The version you have is at the bottom of the sidebar. Every installer is on the <a href="{{REPO}}/releases">releases page</a>.</p>
+<h3>0.3.0 <span class="fine">30 December 2026</span></h3>
+<ul>
+  <li>Make short, silent videos with a video model.</li>
+  <li>Search every model on Hugging Face.</li>
+  <li>Try models that are too big for your PC anyway.</li>
+  <li>Claude Code and other connected apps can have pictures and videos made.</li>
+  <li>Connect apps is now called Workers.</li>
+</ul>
 <h3>0.2.2 <span class="fine">25 December 2026</span></h3>
 <ul>
   <li>Make presentations and save them as PowerPoint.</li>

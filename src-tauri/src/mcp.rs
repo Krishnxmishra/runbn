@@ -19,7 +19,7 @@ const INSTRUCTIONS: &str = "runbn runs AI models locally on the user's own PC. U
 doesn't need you: classifying, tagging, extracting fields, short summaries, simple rewrites. For lists, use process_file: it works \
 through a CSV, TSV, JSONL or TXT file in the background and writes a new file. The rows are never sent to you, so don't open the \
 file yourself unless the user wants that. To discuss something with a local model, or have it read and explain a file, use \
-chat_with_local_model. Local models make mistakes: run it with limit 20 first and let the user check the \
+chat_with_local_model. If the user wants a picture or a short video, create_media has it made on their PC. Local models make mistakes: run it with limit 20 first and let the user check the \
 result before doing the whole file.";
 
 pub fn run(data: PathBuf) {
@@ -145,6 +145,26 @@ fn tools() -> Value {
             "annotations": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false }
         },
         {
+            "name": "create_media",
+            "description": "Have an image or video model on this PC make a picture, or a silent video clip of a few seconds, from a description. It is saved in the user's Downloads folder and you get the path. Videos take minutes: if it isn't ready yet, you are told so and can look at media_status.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "kind": { "type": "string", "enum": ["picture", "video"] },
+                    "description": { "type": "string", "description": "What it should show, in one detailed English sentence, including style and lighting, and movement for a video" },
+                    "model": { "type": "string", "description": "Name of an installed image or video model. Leave out to use any." }
+                },
+                "required": ["kind", "description"]
+            },
+            "annotations": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false }
+        },
+        {
+            "name": "media_status",
+            "description": "Whether the latest picture or video from create_media is ready, and where it is.",
+            "inputSchema": { "type": "object", "properties": {} },
+            "annotations": { "readOnlyHint": true, "openWorldHint": false }
+        },
+        {
             "name": "job_status",
             "description": "Progress of the latest background job: rows done, time left, label counts and where the results are.",
             "inputSchema": { "type": "object", "properties": {} },
@@ -152,7 +172,7 @@ fn tools() -> Value {
         },
         {
             "name": "stop_job",
-            "description": "Stop the running background job. Finished rows are kept.",
+            "description": "Stop the running background job, or the picture or video being made. Finished rows are kept.",
             "inputSchema": { "type": "object", "properties": {} },
             "annotations": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false }
         }
@@ -167,7 +187,7 @@ fn forward(data: &Path, mut request: Request) -> Reply {
     let connection: Connection =
         crate::store::read_json(&crate::tasks::connection_file(data)).unwrap_or_default();
     if !connection.enabled {
-        return failed("The connection is turned off. Ask the user to open runbn, choose Connect apps and turn it on.");
+        return failed("The connection is turned off. Ask the user to open runbn, choose Workers and turn it on.");
     }
     request.key = connection.key;
     let exchange = || -> std::io::Result<Reply> {

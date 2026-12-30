@@ -10,13 +10,15 @@ use serde_json::{json, Value};
 
 pub const SEARCH_TOOL: &str = "search_runbn_models";
 pub const PICTURE_TOOL: &str = "create_picture";
+pub const VIDEO_TOOL: &str = "create_video";
 const EASY_DOWNLOAD: u64 = 6_500_000_000;
-const TASKS: [(&str, &str); 5] = [
+const TASKS: [(&str, &str); 6] = [
     ("chat", "general chat"),
     ("coding", "coding"),
     ("reasoning", "reasoning"),
     ("writing", "writing"),
     (images::CATEGORY, "making photos and pictures"),
+    (images::VIDEO, "making short videos"),
 ];
 
 /// Everything a model may be told about runbn, gathered when a message is sent.
@@ -28,6 +30,8 @@ pub struct Briefing {
     pub can_use_tools: bool,
     /// Name of the image model that makes pictures when asked, if one is installed.
     pub painter: Option<String>,
+    /// The same for videos.
+    pub filmer: Option<String>,
 }
 
 impl Briefing {
@@ -42,6 +46,10 @@ impl Briefing {
             .iter()
             .find(|m| m.makes_pictures())
             .map(|m| m.name.clone());
+        let filmer = installed
+            .iter()
+            .find(|m| m.makes_videos())
+            .map(|m| m.name.clone());
         let installed: Vec<String> = installed.iter().map(|m| m.id.clone()).collect();
         let can_use_tools = model.params >= 1_500_000_000 && !listings.is_empty();
         Self {
@@ -51,12 +59,14 @@ impl Briefing {
                 &installed,
                 &listings,
                 painter.as_deref(),
+                filmer.as_deref(),
                 can_use_tools,
             ),
             listings,
             installed,
             can_use_tools,
             painter,
+            filmer,
         }
     }
 
@@ -69,7 +79,7 @@ impl Briefing {
                 "parameters": {
                     "type": "object",
                     "properties": {
-                        "task": { "type": "string", "enum": ["chat", "coding", "reasoning", "writing", "images"], "description": "What the model should be good at" },
+                        "task": { "type": "string", "enum": ["chat", "coding", "reasoning", "writing", "images", "video"], "description": "What the model should be good at" },
                         "name": { "type": "string", "description": "Part of a model or maker name, such as Gemma or Google" }
                     }
                 }
@@ -91,12 +101,45 @@ impl Briefing {
                 }
             }));
         }
+        if let (Some(filmer), Some(list)) = (&self.filmer, tools.as_array_mut()) {
+            list.push(json!({
+                "type": "function",
+                "function": {
+                    "name": VIDEO_TOOL,
+                    "description": format!("Makes a silent video clip of a few seconds with {filmer} and shows it to the user. It takes minutes, so use it only when the user asks for a video. Not for animations in code."),
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "description": { "type": "string", "description": "What happens in the video, in one detailed English sentence, including movement, style and lighting" }
+                        },
+                        "required": ["description"]
+                    }
+                }
+            }));
+        }
         tools
+    }
+
+    /// What to say when someone wants a video and no video model is installed yet.
+    pub fn suggest_filmer(&self) -> String {
+        match recommended(&self.listings, images::VIDEO) {
+            Some(l) => format!(
+                "I'm a text model, so I can't make videos myself. **{}** can, right here on your PC. It's a {:.1} GB download. {}\n\n\
+Install it below, then ask me again. I'll hand your request over automatically. If a simple animation is enough, say \
+\"animate it in HTML\" and I'll make one in code.",
+                l.name,
+                l.size as f64 / 1e9,
+                l.fit.reason
+            ),
+            None => "I'm a text model, so I can't make videos myself, and the video models in runbn need more memory or free \
+disk space than this PC has. If a simple animation is enough, say \"animate it in HTML\" and I'll make one in code."
+                .into(),
+        }
     }
 
     /// What to say when someone wants a picture and no image model is installed yet.
     pub fn suggest_painter(&self) -> String {
-        match recommended_painter(&self.listings) {
+        match recommended(&self.listings, images::CATEGORY) {
             Some(l) => format!(
                 "I'm a text model, so I can't make pictures myself. **{}** can, right here on your PC. It's a {:.1} GB download.\n\n\
 Install it below, then ask me again. I'll hand your request over automatically. If a simple drawing is enough, say \
@@ -184,11 +227,11 @@ fn line(l: &Listing, installed: &[String]) -> String {
     )
 }
 
-/// The image model to suggest: the best one this PC can run.
-fn recommended_painter(listings: &[Listing]) -> Option<&Listing> {
+/// The image or video model to suggest: the best one this PC can run.
+fn recommended<'a>(listings: &'a [Listing], category: &str) -> Option<&'a Listing> {
     listings
         .iter()
-        .filter(|l| l.categories.iter().any(|c| c == images::CATEGORY))
+        .filter(|l| l.categories.iter().any(|c| c == category))
         .filter(|l| l.fit.rating > Rating::No && l.fit.enough_disk)
         .max_by_key(|l| (l.fit.rating, l.params))
 }
@@ -206,8 +249,8 @@ fn shortlist(
 ) -> Vec<(&'static str, Vec<Listing>)> {
     TASKS
         .iter()
-        // Image models get their own paragraph.
-        .filter(|(id, _)| *id != images::CATEGORY)
+        // Image and video models get their own paragraphs.
+        .filter(|(id, _)| ![images::CATEGORY, images::VIDEO].contains(id))
         .map(|(id, label)| {
             let fitting = || {
                 listings.iter().filter(|l| {
@@ -237,9 +280,26 @@ fn system_prompt(
     installed: &[String],
     listings: &[Listing],
     painter: Option<&str>,
+    filmer: Option<&str>,
     can_use_tools: bool,
 ) -> String {
-    let pictures = match (painter, recommended_painter(listings)) {
+    let videos = match (filmer, recommended(listings, images::VIDEO)) {
+        (Some(name), _) if can_use_tools => format!(
+            "But {name}, a video model, is installed in runbn. When the user asks for a video, call the {VIDEO_TOOL} tool and {name} \
+will make a short silent clip. It takes minutes."
+        ),
+        (Some(name), _) => format!(
+            "But {name}, a video model, is installed in runbn. If the user wants one, tell them to write \"make a video of\" and what \
+it should show, and runbn will use {name} automatically."
+        ),
+        (None, Some(l)) => format!(
+            "If the user wants one, say that {}, a video model in runbn, can make short silent clips ({:.1} GB download).",
+            l.name,
+            l.size as f64 / 1e9
+        ),
+        (None, None) => "The video models in runbn need more memory or free disk space than this PC has.".into(),
+    };
+    let pictures = match (painter, recommended(listings, images::CATEGORY)) {
         (Some(name), _) if can_use_tools => format!(
             "But {name}, an image model, is installed in runbn. When the user wants a photo, painting or any other picture, call the \
 {PICTURE_TOOL} tool and {name} will make it. Don't refuse and don't describe the picture instead."
@@ -270,6 +330,8 @@ What you can do: answer questions, explain, write, summarise, translate, brainst
 
 Pictures: you are a text model, not an image model, so you cannot make photos or realistic images yourself. {pictures}
 
+Videos: you cannot make videos yourself either. {videos}
+
 Drawing with code: when the user asks for a simple drawing, logo, chart, diagram, animation, game or web page, make it yourself. \
 For something still, reply with one complete ```svg code block. For anything that moves or is interactive, reply with one \
 complete ```html code block with all CSS and JavaScript inside it. Use no external files, libraries or image links. Add a \
@@ -288,9 +350,9 @@ their text. If they talk about a file you haven't been given, ask them to add it
 
 Maths: write formulas in LaTeX, as $$x^2$$.
 
-What you cannot do: make audio or video; see what is in pictures, apart from text; open links; browse the internet; \
+What you cannot do: make audio; see what is in pictures, apart from text; open links; browse the internet; \
 know today's news; remember other chats; install models yourself. Never pretend to do any of these. No model in runbn \
-can make audio or video, or see pictures, so never suggest one for that.",
+can make audio or see pictures, so never suggest one for that.",
         name = model.name,
         creator = model.creator,
     );

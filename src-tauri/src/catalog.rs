@@ -16,8 +16,8 @@ const FRESH_FOR: Duration = Duration::from_secs(12 * 60 * 60);
 const CACHE_VERSION: u32 = 1;
 const MAX_MODELS: usize = 60;
 
-/// Publishers we read from, official sources first. When two of them carry the same model
-/// the earlier one wins. Anything goes on the Hub, so an open search is not an option here.
+/// Publishers the front page reads from, official sources first. When two of them carry the same
+/// model the earlier one wins. Anything goes on the Hub, so only `search` looks further.
 const PUBLISHERS: &[&str] = &[
     "Qwen",
     "google",
@@ -61,6 +61,12 @@ fn regex(pattern: &str) -> Regex {
 static NOT_CHAT: LazyLock<Regex> = LazyLock::new(|| {
     regex(
         r"(?i)(embed|rerank|audio|speech|tts|asr|ocr|guard|image|video|omni|vision|translat|draft|speculative|eagle|lora|reward|uncensored|abliterated|heretic|distill|preview|diffusion|decision|transcript|switch|^d\d+-|(^|[-_/.])(vl|\d[\d.]*v|jp|exp|sft|\d+[mk]|mtp|base|fim|math|rag|med\w*|coder-\d[^/]*b-q8_0)([-_.]|$))",
+    )
+});
+/// The same for searches, which only leave out what can't hold a conversation at all.
+static CANNOT_CHAT: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"(?i)(embed|rerank|(^|[-_/.])(tts|asr|ocr|lora|mmproj|draft|speculative|eagle\d*|mtp|reward|vae|clip)([-_.]|$))",
     )
 });
 /// Extra files that sit next to a model but are not the model.
@@ -108,6 +114,9 @@ pub struct Model {
     pub created: String,
     pub downloads: u64,
     pub variants: Vec<Variant>,
+    /// Who uploaded it, for models found by searching. runbn has not looked at these.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uploader: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -133,6 +142,7 @@ pub struct Listing {
     pub quality: &'static str,
     pub fit: Fit,
     pub recommended: bool,
+    pub uploader: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -275,17 +285,7 @@ async fn fetch(http: &reqwest::Client) -> Result<Vec<Model>, String> {
     others.truncate(MAX_MODELS - coding.len());
     others.append(&mut coding);
 
-    let models: Vec<Model> = stream::iter(others.into_iter().map(|mut model| async move {
-        let url = format!("{HUB}/api/models/{}/tree/main?recursive=true", model.id);
-        let files: Vec<HubFile> = get(http, url).await.ok()?;
-        model.variants = variants(files, model.params);
-        (!model.variants.is_empty()).then_some(model)
-    }))
-    .buffered(10)
-    .filter_map(|m| async { m })
-    .collect()
-    .await;
-
+    let models = with_files(http, others).await;
     if models.is_empty() {
         return Err(
             "Couldn't load the model list from Hugging Face. Try again in a few minutes.".into(),
@@ -294,47 +294,165 @@ async fn fetch(http: &reqwest::Client) -> Result<Vec<Model>, String> {
     Ok(models)
 }
 
-/// Turns a Hub entry into a model, or `None` if it isn't something we can offer.
-fn describe(hub: HubModel) -> Option<Model> {
-    let gguf = hub.gguf?;
-    let params = gguf.total?;
-    let template = gguf.chat_template?;
-    let architecture = gguf.architecture?;
-    let (publisher, repo) = hub.id.split_once('/')?;
+/// How many models one search brings back.
+const RESULTS: usize = 24;
 
+/// Words of a search, without the address when someone pastes a link to a model.
+fn words(query: &str) -> Vec<String> {
+    let query = query.trim();
+    let query = query
+        .strip_prefix("https://")
+        .unwrap_or(query)
+        .trim_start_matches("huggingface.co/")
+        .trim_start_matches("hf.co/");
+    let query = query.split("/tree/").next().unwrap_or(query);
+    query
+        .to_lowercase()
+        .split_whitespace()
+        .map(String::from)
+        .collect()
+}
+
+/// Models from runbn's own list whose name, maker or use matches.
+pub fn matching(hw: &Hardware, models: &[Model], query: &str) -> Vec<Listing> {
+    let words = words(query);
+    list_for(hw, models)
+        .into_iter()
+        .filter(|l| {
+            let label = format!(
+                "{} {} {} {} {}",
+                l.name,
+                l.creator,
+                l.id,
+                l.categories.join(" "),
+                l.description
+            )
+            .to_lowercase();
+            !words.is_empty() && words.iter().all(|w| label.contains(w.as_str()))
+        })
+        .map(|l| Listing {
+            recommended: false,
+            ..l
+        })
+        .collect()
+}
+
+/// Looks through all of Hugging Face, most downloaded first. Leaves out what the bundled engine
+/// can't open, what needs an account, and what is in `known` already.
+pub async fn search(
+    http: &reqwest::Client,
+    query: &str,
+    known: &[Model],
+) -> Result<Vec<Model>, String> {
+    let words = words(query);
+    if words.is_empty() {
+        return Ok(vec![]);
+    }
+    let mut url = reqwest::Url::parse(&format!("{HUB}/api/models")).map_err(|e| e.to_string())?;
+    url.query_pairs_mut()
+        .append_pair("search", &words.join(" "))
+        .append_pair("filter", "gguf")
+        .append_pair("sort", "downloads")
+        .append_pair("limit", "60");
+    for field in [
+        "gguf",
+        "downloads",
+        "pipeline_tag",
+        "gated",
+        "createdAt",
+        "tags",
+    ] {
+        url.query_pairs_mut().append_pair("expand[]", field);
+    }
+    let page: Vec<HubModel> = get(http, url.into()).await?;
+    let candidates: Vec<Model> = page
+        .into_iter()
+        .filter(|hub| known.iter().all(|m| m.id != hub.id))
+        .filter_map(describe_any)
+        .take(RESULTS)
+        .collect();
+    Ok(with_files(http, candidates).await)
+}
+
+/// Adds the downloadable versions, and drops models that have none.
+async fn with_files(http: &reqwest::Client, models: Vec<Model>) -> Vec<Model> {
+    stream::iter(models.into_iter().map(|mut model| async move {
+        let url = format!("{HUB}/api/models/{}/tree/main?recursive=true", model.id);
+        let files: Vec<HubFile> = get(http, url).await.ok()?;
+        model.variants = variants(files, model.params);
+        (!model.variants.is_empty()).then_some(model)
+    }))
+    .buffered(10)
+    .filter_map(|m| async { m })
+    .collect()
+    .await
+}
+
+/// Turns a Hub entry from a known publisher into a model, or `None` if we don't offer it.
+fn describe(hub: HubModel) -> Option<Model> {
+    let (publisher, repo) = hub.id.split_once('/')?;
     let chat_task = matches!(
         hub.pipeline_tag.as_deref(),
         None | Some("text-generation" | "image-text-to-text" | "any-to-any")
     );
-    let open = matches!(
-        hub.gated,
-        serde_json::Value::Null | serde_json::Value::Bool(false)
-    );
     if !chat_task
-        || !open
         || NOT_CHAT.is_match(repo)
-        || !ARCHITECTURES.contains(architecture.as_str())
-        || params < 500_000_000
+        || hub.gguf.as_ref()?.total? < 500_000_000
         || hub.downloads < 1_000
     {
         return None;
     }
-
     // Repackaged models must come from a maker we know.
-    let maker = hub
-        .tags
+    let creator = known_maker(&hub, publisher)?;
+    build(hub, creator.into(), None)
+}
+
+/// The same for anything found by searching. Only what can't work here is left out.
+fn describe_any(hub: HubModel) -> Option<Model> {
+    let (publisher, repo) = hub.id.split_once('/')?;
+    if CANNOT_CHAT.is_match(repo) {
+        return None;
+    }
+    let maker = known_maker(&hub, publisher).map(String::from);
+    let creator = maker.unwrap_or_else(|| original_maker(&hub, publisher).to_string());
+    let uploader = publisher.to_string();
+    build(hub, creator, Some(uploader))
+}
+
+/// Organisation behind the original model, if the entry says so, otherwise the uploader.
+fn original_maker<'a>(hub: &'a HubModel, publisher: &'a str) -> &'a str {
+    hub.tags
         .iter()
         .find_map(|t| t.strip_prefix("base_model:quantized:"))
         .and_then(|base| base.split('/').next())
         .unwrap_or(publisher)
-        .to_lowercase();
+}
+
+fn known_maker(hub: &HubModel, publisher: &str) -> Option<&'static str> {
+    let maker = original_maker(hub, publisher).to_lowercase();
     let known = |org: &str| {
         CREATORS
             .iter()
             .find(|(id, _)| *id == org)
             .map(|(_, name)| *name)
     };
-    let creator = known(&maker).or_else(|| known(&publisher.to_lowercase()))?;
+    known(&maker).or_else(|| known(&publisher.to_lowercase()))
+}
+
+/// The part both have in common: the engine can open it, it can chat, and it needs no account.
+fn build(hub: HubModel, creator: String, uploader: Option<String>) -> Option<Model> {
+    let gguf = hub.gguf?;
+    let params = gguf.total.filter(|p| *p > 0)?;
+    let template = gguf.chat_template?;
+    let architecture = gguf.architecture?;
+    let (_, repo) = hub.id.split_once('/')?;
+    let open = matches!(
+        hub.gated,
+        serde_json::Value::Null | serde_json::Value::Bool(false)
+    );
+    if !open || !ARCHITECTURES.contains(architecture.as_str()) {
+        return None;
+    }
 
     let active = ACTIVE
         .captures(repo)
@@ -352,9 +470,10 @@ fn describe(hub: HubModel) -> Option<Model> {
     let name = display_name(repo);
     let categories = categories(&name, params, thinks);
     Some(Model {
-        description: blurb(creator, params, &categories, active_ratio < 0.6),
+        description: blurb(&creator, params, &categories, active_ratio < 0.6),
         name,
-        creator: creator.into(),
+        creator,
+        uploader,
         categories,
         params,
         active_ratio,
@@ -523,29 +642,30 @@ pub fn quality_label(quality: u8) -> &'static str {
     }
 }
 
+/// One model as shown on this computer, with its size in parameters for ranking.
+pub fn listing(hw: &Hardware, m: &Model) -> Option<(u64, Listing)> {
+    let (variant, fit) = compat::best_variant(hw, m)?;
+    let listing = Listing {
+        id: m.id.clone(),
+        name: m.name.clone(),
+        creator: m.creator.clone(),
+        description: m.description.clone(),
+        categories: m.categories.clone(),
+        created: m.created.clone(),
+        params: m.params,
+        size: variant.size,
+        quant: variant.quant.clone(),
+        quality: quality_label(variant.quality),
+        fit,
+        recommended: false,
+        uploader: m.uploader.clone(),
+    };
+    Some((m.params, listing))
+}
+
 /// Rates every model for this computer. Recommended first, then what runs best.
 pub fn list_for(hw: &Hardware, models: &[Model]) -> Vec<Listing> {
-    let mut listings: Vec<(u64, Listing)> = models
-        .iter()
-        .filter_map(|m| {
-            let (variant, fit) = compat::best_variant(hw, m)?;
-            let listing = Listing {
-                id: m.id.clone(),
-                name: m.name.clone(),
-                creator: m.creator.clone(),
-                description: m.description.clone(),
-                categories: m.categories.clone(),
-                created: m.created.clone(),
-                params: m.params,
-                size: variant.size,
-                quant: variant.quant.clone(),
-                quality: quality_label(variant.quality),
-                fit,
-                recommended: false,
-            };
-            Some((m.params, listing))
-        })
-        .collect();
+    let mut listings: Vec<(u64, Listing)> = models.iter().filter_map(|m| listing(hw, m)).collect();
 
     // Runnable before not, then by rating, then newest.
     listings.sort_by(|(_, a), (_, b)| {
@@ -694,6 +814,72 @@ mod tests {
         let mut unsupported = hub("Qwen/Qwen9-4B-GGUF", "Qwen/x");
         unsupported.gguf.as_mut().unwrap().architecture = Some("not-yet-invented".into());
         assert!(describe(unsupported).is_none());
+    }
+
+    #[test]
+    fn searches_take_anything_the_engine_can_run() {
+        let found = describe_any(hub("someone/Mystery-4B-GGUF", "somebody/Mystery-4B")).unwrap();
+        assert_eq!(found.creator, "somebody");
+        assert_eq!(found.uploader.as_deref(), Some("someone"));
+        assert!(describe_any(hub("Qwen/Qwen3-VL-4B-Instruct-GGUF", "Qwen/x")).is_some());
+        let mut rare = hub("someone/Rare-4B-GGUF", "somebody/Rare-4B");
+        rare.downloads = 3;
+        assert!(describe_any(rare).is_some());
+
+        assert!(describe_any(hub("Qwen/Qwen3-Embedding-4B-GGUF", "Qwen/x")).is_none());
+        assert!(describe_any(hub("someone/Voice-TTS-GGUF", "a/b")).is_none());
+        let mut locked = hub("someone/Locked-4B-GGUF", "a/b");
+        locked.gated = "auto".into();
+        assert!(describe_any(locked).is_none());
+        let mut unsupported = hub("someone/New-4B-GGUF", "a/b");
+        unsupported.gguf.as_mut().unwrap().architecture = Some("not-yet-invented".into());
+        assert!(describe_any(unsupported).is_none());
+    }
+
+    /// Answers from Hugging Face on 30 December 2026, shortened.
+    #[test]
+    fn real_answers_are_understood() {
+        let page: Vec<HubModel> = serde_json::from_str(
+            r#"[{"_id":"677ac48c045fdf269cb424d7","id":"bartowski/Dolphin3.0-Llama3.2-3B-GGUF","gated":false,"downloads":91529,
+            "gguf":{"total":3212756032,"architecture":"llama","context_length":131072,"chat_template":"{% for m in messages %}{% endfor %}","totalFileSize":6433700032},
+            "tags":["gguf","text-generation","base_model:dphn/Dolphin3.0-Llama3.2-3B","base_model:quantized:dphn/Dolphin3.0-Llama3.2-3B"],
+            "pipeline_tag":"text-generation","createdAt":"2025-01-05T17:42:36.000Z"}]"#,
+        )
+        .unwrap();
+        let model = page.into_iter().find_map(describe_any).unwrap();
+        assert_eq!(model.name, "Dolphin3.0 Llama3.2 3B");
+        assert_eq!(model.creator, "dphn");
+        assert_eq!(model.uploader.as_deref(), Some("bartowski"));
+    }
+
+    #[test]
+    fn links_can_be_pasted_into_the_search() {
+        assert_eq!(
+            words("https://huggingface.co/bartowski/Dolphin3.0-GGUF/tree/main"),
+            ["bartowski/dolphin3.0-gguf"]
+        );
+        assert_eq!(words("  Llama  3B "), ["llama", "3b"]);
+        assert!(words("   ").is_empty());
+    }
+
+    #[test]
+    fn our_own_list_is_searched_too() {
+        let hw = Hardware {
+            ram_total: 32 << 30,
+            ram_available: 16 << 30,
+            disk_free: 1 << 40,
+            ..Default::default()
+        };
+        let models = crate::images::models();
+        let find = |q: &str| {
+            matching(&hw, &models, q)
+                .into_iter()
+                .map(|l| l.name)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(find("video").len(), 3);
+        assert_eq!(find("lightricks"), ["LTX 2.3 22B"]);
+        assert!(find("").is_empty());
     }
 
     #[test]

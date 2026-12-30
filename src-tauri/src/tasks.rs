@@ -82,6 +82,9 @@ pub struct Tasks {
     clients: Mutex<Vec<String>>,
     /// The latest job and the switch that stops it.
     job: Mutex<Option<(Job, Arc<AtomicBool>)>>,
+    /// The latest picture or video another app asked for: how it went, what to tell the app,
+    /// and the switch that stops it.
+    media: Mutex<Option<(State, String, Arc<AtomicBool>)>>,
 }
 
 #[derive(Serialize)]
@@ -115,6 +118,17 @@ impl Tasks {
     pub fn stop_job(&self) {
         if let Some((_, stop)) = self.job.lock().unwrap().as_ref() {
             stop.store(true, Ordering::SeqCst);
+        }
+        if let Some((_, _, stop)) = self.media.lock().unwrap().as_ref() {
+            stop.store(true, Ordering::SeqCst);
+        }
+    }
+
+    fn media(&self) -> Result<String, String> {
+        match self.media.lock().unwrap().as_ref() {
+            Some((State::Failed | State::Stopped, text, _)) => Err(text.clone()),
+            Some((_, text, _)) => Ok(text.clone()),
+            None => Err("Nothing has been asked for since runbn was opened.".into()),
         }
     }
 }
@@ -252,6 +266,16 @@ async fn answer(handle: &AppHandle, request: Request) -> Result<String, String> 
             };
             start(handle, work, request.client)
         }
+        "create_media" => {
+            let description = text("description").ok_or("Describe what it should show.")?;
+            let video = match text("kind") {
+                Some("video") => true,
+                Some("picture") => false,
+                _ => return Err("Set kind to picture or video.".into()),
+            };
+            create(handle, video, description, text("model")).await
+        }
+        "media_status" => app.tasks.media(),
         "job_status" => app
             .tasks
             .job()
@@ -259,7 +283,7 @@ async fn answer(handle: &AppHandle, request: Request) -> Result<String, String> 
             .ok_or_else(|| "No job has been started since runbn was opened.".into()),
         "stop_job" => {
             app.tasks.stop_job();
-            Ok("Stopping. Finished rows are kept.".into())
+            Ok("Stopping. Finished rows of a file job are kept.".into())
         }
         _ => Err("Unknown tool".into()),
     }
@@ -273,10 +297,118 @@ fn chat_models(app: &App) -> Vec<Installed> {
         .library
         .installed()
         .into_iter()
-        .filter(|m| !m.makes_pictures())
+        .filter(Installed::chats)
         .collect();
     models.sort_by_key(|m| std::cmp::Reverse(m.params));
     models
+}
+
+/// How long an app waits for a picture or video before it is told to come back later. Many give
+/// up on an answer after a minute.
+const PATIENCE: Duration = Duration::from_secs(45);
+
+/// Makes a picture or video in the background and puts it in the Downloads folder.
+async fn create(
+    handle: &AppHandle,
+    video: bool,
+    description: &str,
+    name: Option<&str>,
+) -> Result<String, String> {
+    let app = handle.state::<App>();
+    let kind = if video { "video" } else { "picture" };
+    let wanted = name.unwrap_or("").to_lowercase();
+    let model = app
+        .library
+        .installed()
+        .into_iter()
+        .filter(|m| if video { m.makes_videos() } else { m.makes_pictures() })
+        .find(|m| m.name.to_lowercase().contains(&wanted))
+        .ok_or_else(|| match name {
+            Some(name) => format!("{name} isn't installed, or can't make a {kind}."),
+            None => format!("No model that makes a {kind} is installed. Ask the user to open runbn and install one from Discover models."),
+        })?;
+    let stop = Arc::new(AtomicBool::new(false));
+    {
+        let mut slot = app.tasks.media.lock().unwrap();
+        if matches!(*slot, Some((State::Running, ..))) {
+            return Err(
+                "runbn is still making the last one. Check media_status, or use stop_job.".into(),
+            );
+        }
+        *slot = Some((
+            State::Running,
+            format!(
+                "{} is still making the {kind}. Check media_status again in a minute.",
+                model.name
+            ),
+            stop.clone(),
+        ));
+    }
+
+    let (background, description) = (handle.clone(), description.to_string());
+    tauri::async_runtime::spawn(async move {
+        let app = background.state::<App>();
+        let result = make(&background, &model, &description, &stop).await;
+        let (state, text) = match result {
+            Ok(Some(path)) => (
+                State::Done,
+                format!("{} made the {kind}. It is saved as {path}", model.name),
+            ),
+            Ok(None) => (State::Stopped, format!("Making the {kind} was stopped.")),
+            Err(error) => (State::Failed, error),
+        };
+        *app.tasks.media.lock().unwrap() = Some((state, text, stop));
+    });
+
+    let asked = Instant::now();
+    while asked.elapsed() < PATIENCE {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        if !matches!(*app.tasks.media.lock().unwrap(), Some((State::Running, ..))) {
+            break;
+        }
+    }
+    app.tasks.media()
+}
+
+async fn make(
+    handle: &AppHandle,
+    model: &Installed,
+    description: &str,
+    stop: &AtomicBool,
+) -> Result<Option<String>, String> {
+    let app = handle.state::<App>();
+    let stopped = || stop.load(Ordering::SeqCst);
+    // The user's own chats and pictures go first.
+    let painter = loop {
+        if stopped() {
+            return Ok(None);
+        }
+        if !app.engine.chat_needs_it(&model.id) {
+            if let Ok(painter) = app.painter.try_lock() {
+                break painter;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    };
+    app.engine.unload(None).await;
+    let made = painter
+        .paint(
+            &app.hardware(),
+            &app.library,
+            model,
+            description,
+            stopped,
+            |_, _| {},
+        )
+        .await?;
+    let Some(made) = made else { return Ok(None) };
+    let file = painter.folder.join(&made.file);
+    let bytes = std::fs::read(&file).map_err(|e| format!("Couldn't read the result: {e}"))?;
+    let _ = std::fs::remove_file(&file);
+    let kind = if made.moves() { "webm" } else { "png" };
+    let folder = crate::downloads(handle)?;
+    let name = store::save_new(&folder, &format!("{description}.{kind}"), &bytes)?;
+    Ok(Some(folder.join(name).display().to_string()))
 }
 
 fn pick(app: &App, name: Option<&str>) -> Result<Installed, String> {
